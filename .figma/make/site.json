@@ -1,0 +1,10 @@
+{
+  "description": "Explore an interactive website designed to engage visitors with dynamic content and intuitive experiences, helping users find information and take action with ease.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
