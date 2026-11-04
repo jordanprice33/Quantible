@@ -54,6 +54,21 @@ function AppShell({
   const [cashOpen, setCashOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [searchFocused, setSearchFocused] = useState(false)
+  const [searchIndex, setSearchIndex] = useState(0)
+  const [searchMessage, setSearchMessage] = useState('')
+  const matchingStocks = Object.entries(DEMO_QUOTES)
+    .filter(([ticker, quote]) => `${ticker} ${quote.name}`.toLowerCase().includes(query.trim().toLowerCase()))
+    .slice(0, 6)
+  const showSearchResults = searchFocused && query.trim().length > 0
+
+  const chooseStock = (symbol: string) => {
+    onSelectTicker(symbol)
+    setQuery('')
+    setSearchFocused(false)
+    setSearchMessage('')
+    setSearchIndex(0)
+  }
 
   const navigate = (next: Page) => {
     setPage(next)
@@ -63,9 +78,9 @@ function AppShell({
 
   const search = (event: FormEvent) => {
     event.preventDefault()
-    const symbol = query.trim().toUpperCase()
-    if (DEMO_QUOTES[symbol]) { onSelectTicker(symbol); setQuery('') }
-    else if (symbol) window.alert('No simulated quote for that ticker. Try AAPL, MSFT, NVDA, AMD, TSLA, or SMCI.')
+    if (!query.trim()) return
+    if (matchingStocks.length) chooseStock(matchingStocks[Math.min(searchIndex, matchingStocks.length - 1)][0])
+    else setSearchMessage('Not in the demo catalog. Search AAPL, MSFT, NVDA, AMD, TSLA, or SMCI.')
   }
 
   return (
@@ -76,15 +91,47 @@ function AppShell({
             <Mark />
             <span>Quantible</span>
           </button>
-          <form className="global-search" onSubmit={search}>
+          <form className="global-search" onSubmit={search} role="search" onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSearchFocused(false)
+          }}>
             <span className="search-icon" aria-hidden="true" />
             <input
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onFocus={() => setSearchFocused(true)}
+              onChange={(event) => { setQuery(event.target.value); setSearchIndex(0); setSearchMessage('') }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') { setSearchFocused(false); setSearchMessage(''); return }
+                if (!matchingStocks.length || !showSearchResults) return
+                if (event.key === 'ArrowDown') { event.preventDefault(); setSearchIndex(i => (i + 1) % matchingStocks.length) }
+                if (event.key === 'ArrowUp') { event.preventDefault(); setSearchIndex(i => (i - 1 + matchingStocks.length) % matchingStocks.length) }
+              }}
               placeholder="Search ticker or company"
               aria-label="Search ticker or company"
+              aria-expanded={showSearchResults}
+              aria-controls="quantible-search-results"
+              aria-activedescendant={showSearchResults && matchingStocks.length ? `stock-option-${matchingStocks[Math.min(searchIndex, matchingStocks.length - 1)][0]}` : undefined}
+              autoComplete="off"
             />
-            <kbd>Q</kbd>
+            <kbd>↵</kbd>
+            {showSearchResults && (
+              <div className="search-results" id="quantible-search-results" role="listbox" aria-label="Matching demo stocks">
+                {matchingStocks.length ? matchingStocks.map(([symbol, quote], index) => (
+                  <button
+                    id={`stock-option-${symbol}`}
+                    key={symbol}
+                    className={`search-result ${index === searchIndex ? 'selected' : ''}`}
+                    role="option"
+                    aria-selected={index === searchIndex}
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => chooseStock(symbol)}
+                  >
+                    <strong>{symbol}</strong><span>{quote.name}</span><small>{money(quote.price)}</small>
+                  </button>
+                )) : <p className="search-empty">No matching demo stocks. Try AAPL, MSFT, NVDA, AMD, TSLA, or SMCI.</p>}
+              </div>
+            )}
+            {searchMessage && <p className="search-feedback" role="status">{searchMessage}</p>}
           </form>
           <div className="market-status">
             <span />
