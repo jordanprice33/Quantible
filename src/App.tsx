@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
+import { WatchlistState, addSymbol, createList, loadWatchlists, removeSymbol, renameList, saveWatchlists } from './watchlists'
 import { Account, DEMO_QUOTES, initialAccount, loadAccount, money, saveAccount, settleDue, stockEquity, submitTrade, totalValue, unrealizedPnL } from './trading'
 
 type Page = 'dashboard' | 'stock' | 'portfolio' | 'watchlists' | 'chat' | 'settings'
@@ -178,7 +179,7 @@ function SummaryCard({
   )
 }
 
-function Dashboard({ setPage, apiConnected, account, selectTicker }: { setPage: (page: Page) => void; apiConnected: boolean; account: Account; selectTicker: (ticker: string) => void }) {
+function Dashboard({ setPage, apiConnected, account, selectTicker, watchlists }: { setPage: (page: Page) => void; apiConnected: boolean; account: Account; selectTicker: (ticker: string) => void; watchlists: WatchlistState }) {
   const [moverType, setMoverType] = useState('Gainers')
   return (
     <div className="page">
@@ -206,21 +207,19 @@ function Dashboard({ setPage, apiConnected, account, selectTicker }: { setPage: 
         </div>
         <div className="panel quick-watch">
           <div className="panel-heading">
-            <div><span className="card-label">Watchlist</span><h2>Morning gappers</h2></div>
+            <div><span className="card-label">Watchlist</span><h2>{watchlists.lists.find(list => list.id === watchlists.activeId)?.name ?? 'My watchlist'}</h2></div>
             <button className="text-button" type="button" onClick={() => setPage('watchlists')}>Manage →</button>
           </div>
-          {[
-            ['AAPL', 'Apple Inc.', '$189.42', '+1.20%'],
-            ['TSLA', 'Tesla Inc.', '$248.10', '−2.40%'],
-            ['NVDA', 'NVIDIA Corp.', '$875.20', '+6.42%'],
-          ].map((row) => (
-            <button className="watch-row" key={row[0]} type="button" onClick={() => selectTicker(row[0])}>
-              <span className="ticker-logo">{row[0][0]}</span>
-              <span><strong>{row[0]}</strong><small>{row[1]}</small></span>
+          {(watchlists.lists.find(list => list.id === watchlists.activeId)?.symbols ?? []).slice(0, 3).map(symbol => {
+            const quote = DEMO_QUOTES[symbol]
+            return <button className="watch-row" key={symbol} type="button" onClick={() => quote ? selectTicker(symbol) : setPage('watchlists')}>
+              <span className="ticker-logo">{symbol[0]}</span>
+              <span><strong>{symbol}</strong><small>{quote?.name ?? 'Watchlist symbol'}</small></span>
               <span className="sparkline">⌁</span>
-              <span><strong>{row[2]}</strong><small className={row[3].startsWith('+') ? 'positive' : 'negative'}>{row[3]}</small></span>
+              <span><strong>{quote ? money(quote.price) : '—'}</strong><small>{quote ? 'Demo price' : 'No demo quote'}</small></span>
             </button>
-          ))}
+          })}
+          {(watchlists.lists.find(list => list.id === watchlists.activeId)?.symbols.length ?? 0) === 0 && <p className="watch-empty">No symbols yet. Add one on the Watchlists page.</p>}
         </div>
       </section>
 
@@ -285,7 +284,7 @@ function PriceChart() {
   )
 }
 
-function StockDetail({ setPage, ticker, account, onTrade }: { setPage: (page: Page) => void; ticker: string; account: Account; onTrade: (side: 'buy' | 'sell', ticker: string, shares: number) => string }) {
+function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { setPage: (page: Page) => void; ticker: string; account: Account; onTrade: (side: 'buy' | 'sell', ticker: string, shares: number) => string; onAddToWatchlist: (symbol: string) => string }) {
   const [side, setSide] = useState<'buy' | 'sell'>('buy')
   const [shares, setShares] = useState(10)
   const [timeframe, setTimeframe] = useState('1D')
@@ -304,7 +303,7 @@ function StockDetail({ setPage, ticker, account, onTrade }: { setPage: (page: Pa
       <PageIntro
         eyebrow={`Market / ${ticker}`}
         title={quote.name}
-        action={<button className="secondary-button" type="button">＋ Add to watchlist</button>}
+        action={<button className="secondary-button" type="button" onClick={() => setNotice(onAddToWatchlist(ticker))}>＋ Add to watchlist</button>}
       />
       <div className="quote-strip">
         <div className="quote-symbol"><span className="ticker-logo">{ticker[0]}</span><div><strong>{ticker}</strong><small>Demo quote · USD</small></div></div>
@@ -403,33 +402,75 @@ function Portfolio({ account }: { account: Account }) {
   )
 }
 
-function Watchlists({ setPage }: { setPage: (page: Page) => void }) {
-  const [activeList, setActiveList] = useState('Morning gappers')
-  const [selected, setSelected] = useState('SLN')
+function Watchlists({ watchlists, setWatchlists, selectTicker }: { watchlists: WatchlistState; setWatchlists: (next: WatchlistState) => void; selectTicker: (ticker: string) => void }) {
+  const active = watchlists.lists.find(list => list.id === watchlists.activeId) ?? watchlists.lists[0]
+  const [selected, setSelected] = useState('')
+  const [notice, setNotice] = useState('')
+  const currentSymbol = active.symbols.includes(selected) ? selected : active.symbols[0] ?? ''
+  const add = () => {
+    const input = window.prompt('Enter a ticker symbol (e.g., AAPL):')
+    if (input === null) return
+    const result = addSymbol(watchlists, active.id, input)
+    if (result.error) setNotice(result.error)
+    if (result.next) { setWatchlists(result.next); setSelected(input.trim().toUpperCase()); setNotice(`${input.trim().toUpperCase()} added to ${active.name}.`) }
+  }
+  const create = () => {
+    const input = window.prompt('Name your new watchlist:')
+    if (input === null) return
+    const result = createList(watchlists, input)
+    if (result.error) setNotice(result.error)
+    if (result.next) { setWatchlists(result.next); setSelected(''); setNotice(`Created ${input.trim()}.`) }
+  }
+  const rename = () => {
+    const input = window.prompt('Rename this watchlist:', active.name)
+    if (input === null) return
+    const result = renameList(watchlists, active.id, input)
+    if (result.error) setNotice(result.error)
+    if (result.next) { setWatchlists(result.next); setNotice('Watchlist renamed.') }
+  }
+  const remove = () => {
+    if (!currentSymbol || !window.confirm(`Remove ${currentSymbol} from ${active.name}?`)) return
+    setWatchlists(removeSymbol(watchlists, active.id, currentSymbol))
+    setSelected('')
+    setNotice(`${currentSymbol} removed.`)
+  }
   return (
     <div className="page">
-      <PageIntro eyebrow="Watchlists" title={`${activeList} (${watchRows.length})`} action={<div className="button-pair"><button className="secondary-button" type="button">＋ Add symbol</button><button className="primary-button compact" type="button">New watchlist</button></div>} />
+      {notice && <div className="toast" role="status"><span>ⓘ</span>{notice}</div>}
+      <PageIntro eyebrow="Watchlists" title={`${active.name} (${active.symbols.length})`} action={<div className="button-pair"><button className="secondary-button" type="button" onClick={add}>＋ Add symbol</button><button className="secondary-button" type="button" onClick={rename}>Rename</button><button className="primary-button compact" type="button" onClick={create}>New watchlist</button></div>} />
       <section className="watchlist-layout">
         <aside className="panel list-sidebar">
           <span className="card-label">My watchlists</span>
-          {['Morning gappers', 'Small-cap momentum', 'Earnings week'].map((list, index) => (
-            <button type="button" className={activeList === list ? 'active' : ''} onClick={() => setActiveList(list)} key={list}><span>{list}</span><small>{index === 0 ? 6 : index === 1 ? 8 : 4}</small></button>
+          {watchlists.lists.map(list => (
+            <button type="button" className={active.id === list.id ? 'active' : ''} onClick={() => { setWatchlists({ ...watchlists, activeId: list.id }); setSelected(''); setNotice('') }} key={list.id}><span>{list.name}</span><small>{list.symbols.length}</small></button>
           ))}
-          <div className="snapshot-title"><span className="card-label">Scan snapshots</span><small>Future</small></div>
-          {['8:55 AM scan', '9:29 AM scan', '9:35 AM scan'].map((scan) => <button className="snapshot" type="button" key={scan}><span>{scan}</span><small>{scan === '9:29 AM scan' ? 11 : scan === '8:55 AM scan' ? 9 : 8}</small></button>)}
+          <div className="snapshot-title"><span className="card-label">Scan snapshots</span><small>Future · sample only</small></div>
+          {['8:55 AM scan', '9:29 AM scan', '9:35 AM scan'].map(scan => <div className="snapshot-placeholder" key={scan}>{scan} · Coming later</div>)}
         </aside>
         <div className="panel watch-table-panel">
           <div className="table-scroll">
             <table>
               <thead><tr><th>Symbol</th><th>Last</th><th>Change</th><th>Volume</th><th>Alert</th><th>Scan flags</th></tr></thead>
-              <tbody>{watchRows.map((row) => <tr className={selected === row[0] ? 'selected' : ''} onClick={() => setSelected(row[0])} key={row[0]}>{row.map((cell, col) => <td className={col === 2 ? cell.startsWith('+') ? 'positive' : 'negative' : col === 0 ? 'symbol-cell' : 'mono'} key={col}>{col === 0 && <span className="ticker-logo small">{cell[0]}</span>}{cell}</td>)}</tr>)}</tbody>
+              <tbody>{active.symbols.length === 0 ? <tr><td colSpan={6}>This list is empty. Click “Add symbol” to get started.</td></tr> : active.symbols.map(symbol => {
+                const sample = watchRows.find(row => row[0] === symbol)
+                const quote = DEMO_QUOTES[symbol]
+                return <tr className={currentSymbol === symbol ? 'selected' : ''} onClick={() => setSelected(symbol)} key={symbol}>
+                  <td className="symbol-cell"><span className="ticker-logo small">{symbol[0]}</span>{symbol}</td>
+                  <td className="mono">{quote ? money(quote.price) : sample?.[1] ?? '—'}</td>
+                  <td className={sample ? sample[2].startsWith('+') ? 'positive' : 'negative' : 'mono'}>{sample?.[2] ?? '—'}</td>
+                  <td className="mono">{sample?.[3] ?? '—'}</td>
+                  <td className="mono">{sample?.[4] ?? 'Not set'}</td>
+                  <td className="mono">{sample?.[5] ?? '—'}</td>
+                </tr>
+              })}</tbody>
             </table>
           </div>
-          <div className="selected-stock">
-            <div><span className="ticker-logo">{selected[0]}</span><div><span className="card-label">Selected symbol</span><h2>{selected}</h2></div></div>
+          <p className="watch-help">Demo/sample values only · No live feed or functioning price alerts</p>
+          {currentSymbol && <div className="selected-stock">
+            <div><span className="ticker-logo">{currentSymbol[0]}</span><div><span className="card-label">Selected symbol</span><h2>{currentSymbol}</h2></div></div>
             <div className="mini-chart">⌁</div>
-            <div className="button-pair"><button className="secondary-button" type="button">Add note</button><button className="primary-button compact" type="button" onClick={() => setPage('stock')}>Trade {selected}</button></div>
-          </div>
+            <div className="button-pair"><button className="secondary-button" type="button" onClick={remove}>Remove symbol</button><button className="primary-button compact" type="button" onClick={() => selectTicker(currentSymbol)} disabled={!DEMO_QUOTES[currentSymbol]}>Trade {currentSymbol}</button></div>
+          </div>}
         </div>
       </section>
     </div>
@@ -569,6 +610,8 @@ export default function App() {
   const [ticker, setTicker] = useState('AAPL')
   const [apiConnected, setApiConnected] = useState(true)
   const [account, setAccount] = useState<Account>(loadAccount)
+  const [watchlists, setWatchlists] = useState<WatchlistState>(loadWatchlists)
+  useEffect(() => { saveWatchlists(watchlists) }, [watchlists])
   useEffect(() => { saveAccount(account) }, [account])
   // Settle due simulated sale proceeds on re-entry to the app.
   useEffect(() => {
@@ -580,6 +623,12 @@ export default function App() {
     if (DEMO_QUOTES[next]) setTicker(next)
     setPage('stock')
   }
+  const addToWatchlist = (symbol: string) => {
+    const list = watchlists.lists.find(item => item.id === watchlists.activeId) ?? watchlists.lists[0]
+    const result = addSymbol(watchlists, list.id, symbol)
+    if (result.next) { setWatchlists(result.next); return `${symbol} added to ${list.name}.` }
+    return result.error ?? 'Unable to add symbol.'
+  }
   const trade = (side: 'buy' | 'sell', symbol: string, shares: number) => {
     const result = submitTrade(account, side, symbol, shares)
     if (result.error) return result.error
@@ -588,10 +637,10 @@ export default function App() {
     return `${side === 'buy' ? 'Bought' : 'Sold'} ${shares} ${symbol} shares for ${money(shares * DEMO_QUOTES[symbol].price)}. ${side === 'sell' ? 'Proceeds are unsettled until the next business day (weekends excluded).' : 'Your portfolio has been updated.'}`
   }
   const content = (() => {
-    if (page === 'dashboard') return <Dashboard setPage={setPage} apiConnected={apiConnected} account={account} selectTicker={selectTicker} />
-    if (page === 'stock') return <StockDetail setPage={setPage} ticker={ticker} account={account} onTrade={trade} />
+    if (page === 'dashboard') return <Dashboard setPage={setPage} apiConnected={apiConnected} account={account} selectTicker={selectTicker} watchlists={watchlists} />
+    if (page === 'stock') return <StockDetail setPage={setPage} ticker={ticker} account={account} onTrade={trade} onAddToWatchlist={addToWatchlist} />
     if (page === 'portfolio') return <Portfolio account={account} />
-    if (page === 'watchlists') return <Watchlists setPage={setPage} />
+    if (page === 'watchlists') return <Watchlists watchlists={watchlists} setWatchlists={setWatchlists} selectTicker={selectTicker} />
     if (page === 'chat') return <Chat />
     return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) setAccount(initialAccount()) }} />
   })()
