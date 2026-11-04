@@ -421,3 +421,21 @@ td.settlement { color: #52605a; font-size: 9px; text-transform: uppercase; }
   html { scroll-behavior: auto; }
   * { transition-duration: 0s !important; }
 }
+
+/* Feature 2: editable watchlists */
+.watch-help { padding: 4px 12px; font-size: 11px; color: #7c8982; }
+.watch-empty { padding: 12px 20px; font-size: 12px; color: #7c8982; }
+.snapshot-placeholder { padding: 7px 9px; font-size: 10px; color: #8a948f; }
+.selected-stock button:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Feature 3: ticker/company search suggestions (demo catalog only). */
+.global-search { position: relative; }
+.search-results { position: absolute; z-index: 40; top: calc(100% + 8px); left: 0; right: 0; padding: 5px; background: #18231f; border: 1px solid #43554c; border-radius: 7px; box-shadow: 0 14px 35px rgb(0 0 0 / 32%); max-height: 335px; overflow-y: auto; }
+.search-result { display: grid; grid-template-columns: 65px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 11px 10px; border: 0; border-radius: 5px; background: transparent; color: #eaf4ef; cursor: pointer; text-align: left; font-size: 12px; }
+.search-result strong { color: #c0f67e; font-size: 13px; }
+.search-result span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-result small { color: #bdc9c2; font-family: 'DM Mono', monospace; }
+.search-result.selected, .search-result:hover, .search-result:focus-visible { background: #30443a; outline: none; }
+.search-empty { margin: 0; padding: 14px 10px; color: #cbd5cf; font-size: 12px; line-height: 1.5; }
+.search-feedback { position: absolute; z-index: 39; top: calc(100% + 8px); left: 0; right: 0; margin: 0; padding: 12px; background: #352b23; color: #fff1db; border: 1px solid #866b4e; border-radius: 6px; font-size: 12px; }
+@media (max-width: 480px) { .search-result { grid-template-columns: 46px minmax(0, 1fr); gap: 7px; } .search-result small { display: none; } }
