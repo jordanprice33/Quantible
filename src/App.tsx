@@ -403,15 +403,59 @@ function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { 
 }
 
 function Portfolio({ account }: { account: Account }) {
-  const exportCsv = () => {
-    const rows = [['Date', 'Ticker', 'Side', 'Shares', 'Price', 'Total', 'Settlement'], ...account.transactions.map(t => [t.timestamp, t.ticker, t.side, String(t.shares), String(t.price), String(t.total), t.side === 'buy' || t.settled ? 'Settled' : t.settlementDate])]
-    const blob = new Blob([rows.map(row => row.join(',')).join('\n')], { type: 'text/csv;charset=utf-8' })
+  const [showFilters, setShowFilters] = useState(false)
+  const [tickerFilter, setTickerFilter] = useState('all')
+  const [sideFilter, setSideFilter] = useState('all')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+  const filteredTransactions = account.transactions.filter(t => {
+    const date = t.timestamp.slice(0, 10)
+    return (tickerFilter === 'all' || t.ticker === tickerFilter)
+      && (sideFilter === 'all' || t.side === sideFilter)
+      && (!fromDate || date >= fromDate)
+      && (!toDate || date <= toDate)
+  })
+  const hasFilters = tickerFilter !== 'all' || sideFilter !== 'all' || Boolean(fromDate) || Boolean(toDate)
+  const resetFilters = () => { setTickerFilter('all'); setSideFilter('all'); setFromDate(''); setToDate('') }
+  const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`
+  const downloadCsv = (filename: string, rows: (string | number)[][]) => {
+    const content = '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n')
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
-    const link = document.createElement('a'); link.href = url; link.download = 'quantible-transactions.csv'; link.click(); URL.revokeObjectURL(url)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
+  const exportCsv = () => downloadCsv('quantible-transactions.csv', [
+    ['Date / Time (UTC)', 'Ticker', 'Action', 'Shares', 'Fill Price (USD)', 'Net Total (USD)', 'Settlement'],
+    ...filteredTransactions.map(t => [t.timestamp, t.ticker, t.side.toUpperCase(), t.shares, t.price.toFixed(2), `${t.side === 'buy' ? '-' : ''}${t.total.toFixed(2)}`, t.side === 'buy' || t.settled ? 'Settled' : `Pending until ${t.settlementDate}`]),
+  ])
+  const exportStatement = () => downloadCsv('quantible-portfolio-statement.csv', [
+    ['Quantible - Virtual Portfolio Statement', new Date().toISOString()],
+    ['Demo prices only - Not a brokerage statement'],
+    [],
+    ['Account Summary', 'USD'],
+    ['Settled Cash', account.settledCash.toFixed(2)],
+    ['Unsettled Cash', account.unsettledCash.toFixed(2)],
+    ['Total Cash', (account.settledCash + account.unsettledCash).toFixed(2)],
+    ['Stock Equity', stockEquity(account).toFixed(2)],
+    ['Portfolio Value', totalValue(account).toFixed(2)],
+    ['Unrealized P&L', unrealizedPnL(account).toFixed(2)],
+    [],
+    ['Current Holdings'],
+    ['Ticker', 'Shares', 'Average Cost (USD)', 'Demo Price (USD)', 'Market Value (USD)', 'Unrealized P&L (USD)'],
+    ...account.positions.map(p => {
+      const quote = DEMO_QUOTES[p.ticker]?.price ?? 0
+      return [p.ticker, p.shares, p.averageCost.toFixed(2), quote.toFixed(2), (quote * p.shares).toFixed(2), ((quote - p.averageCost) * p.shares).toFixed(2)]
+    }),
+  ])
   return (
     <div className="page">
-      <PageIntro eyebrow="Portfolio management" title="Portfolio & asset ledger" action={<button className="secondary-button" type="button">Export statement</button>} />
+      <PageIntro eyebrow="Portfolio management" title="Portfolio & asset ledger" action={<button className="secondary-button" type="button" onClick={exportStatement}>Export statement</button>} />
       <section className="summary-grid portfolio-summary">
         <SummaryCard label="Portfolio value" value={money(totalValue(account))} note="Virtual portfolio value" variant="dark" />
         <SummaryCard label="Cash balance" value={money(account.settledCash + account.unsettledCash)} note={`${money(account.settledCash)} settled · ${money(account.unsettledCash)} pending`} />
@@ -434,12 +478,31 @@ function Portfolio({ account }: { account: Account }) {
       <section className="panel data-panel">
         <div className="panel-heading">
           <div><span className="card-label">Immutable ledger</span><h2>Transaction history</h2></div>
-          <div className="button-pair"><button className="secondary-button" type="button">Filter</button><button className="secondary-button" type="button" onClick={exportCsv}>Export CSV</button></div>
+          <div className="button-pair"><button className="secondary-button" type="button" onClick={() => setShowFilters(!showFilters)} aria-expanded={showFilters}>{showFilters ? "Hide filters" : "Filter"}{hasFilters ? " •" : ""}</button><button className="secondary-button" type="button" onClick={exportCsv}>Export CSV</button></div>
         </div>
+        {showFilters && <div className="ledger-filters" aria-label="Transaction filters">
+          <label>Ticker
+            <select value={tickerFilter} onChange={e => setTickerFilter(e.target.value)}>
+              <option value="all">All stocks</option>
+              {[...new Set(account.transactions.map(t => t.ticker))].sort().map(ticker => <option key={ticker} value={ticker}>{ticker}</option>)}
+            </select>
+          </label>
+          <label>Action
+            <select value={sideFilter} onChange={e => setSideFilter(e.target.value)}>
+              <option value="all">Buy & Sell</option>
+              <option value="buy">Buy</option>
+              <option value="sell">Sell</option>
+            </select>
+          </label>
+          <label>From date <input type="date" value={fromDate} max={toDate || undefined} onChange={e => setFromDate(e.target.value)} /></label>
+          <label>To date <input type="date" value={toDate} min={fromDate || undefined} onChange={e => setToDate(e.target.value)} /></label>
+          <button type="button" className="secondary-button" onClick={resetFilters} disabled={!hasFilters}>Clear</button>
+          <span className="subtle" role="status">{filteredTransactions.length} of {account.transactions.length} trades</span>
+        </div>}
         <div className="table-scroll">
           <table>
             <thead><tr><th>Date / time</th><th>Ticker</th><th>Action</th><th>Shares</th><th>Fill price</th><th>Net total</th><th>Settlement</th></tr></thead>
-            <tbody>{account.transactions.length === 0 ? <tr><td colSpan={7}>No trades yet. Your simulated orders will appear here.</td></tr> : account.transactions.map((t) => <tr key={t.id}>
+            <tbody>{filteredTransactions.length === 0 ? <tr><td colSpan={7}>{account.transactions.length === 0 ? 'No trades yet. Your simulated orders will appear here.' : 'No trades match these filters. Clear the filters to see all trades.'}</td></tr> : filteredTransactions.map((t) => <tr key={t.id}>
               <td className="mono">{new Date(t.timestamp).toLocaleString()}</td><td className="mono">{t.ticker}</td><td className={`action ${t.side}`}>{t.side === 'buy' ? 'Buy' : 'Sell'}</td><td className="mono">{t.shares}</td><td className="mono">{money(t.price)}</td><td className="mono">{t.side === 'buy' ? '−' : '+'}{money(t.total)}</td><td className="settlement">{t.side === 'buy' || t.settled ? 'Settled' : `Pending until ${t.settlementDate}`}</td>
             </tr>)}</tbody>
           </table>
