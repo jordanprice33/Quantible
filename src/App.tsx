@@ -1,4 +1,5 @@
-import { FormEvent, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
+import { Account, DEMO_QUOTES, initialAccount, loadAccount, money, saveAccount, settleDue, stockEquity, submitTrade, totalValue, unrealizedPnL } from './trading'
 
 type Page = 'dashboard' | 'stock' | 'portfolio' | 'watchlists' | 'chat' | 'settings'
 
@@ -7,18 +8,6 @@ const movers = [
   { ticker: 'AMD', name: 'Advanced Micro Devices', price: 165.5, change: 3.85, volume: '18.9M' },
   { ticker: 'TSLA', name: 'Tesla, Inc.', price: 248.1, change: -2.4, volume: '32.1M' },
   { ticker: 'SMCI', name: 'Super Micro Computer', price: 798.32, change: 2.81, volume: '9.7M' },
-]
-
-const positions = [
-  { ticker: 'AAPL', shares: 50, average: '$180.00', price: '$189.42', value: '$9,471.00', pnl: '+$471.00', percent: '+5.2%' },
-  { ticker: 'MSFT', shares: 100, average: '$410.20', price: '$415.00', value: '$41,500.00', pnl: '+$480.00', percent: '+1.2%' },
-]
-
-const ledger = [
-  ['Oct 21, 2026 10:14', 'AAPL', 'Buy', '50', '$180.00', '−$9,000.00', 'Oct 22'],
-  ['Oct 21, 2026 09:32', 'TSLA', 'Sell', '25', '$250.00', '+$6,250.00', 'Unsettled'],
-  ['Oct 15, 2026 13:05', 'MSFT', 'Buy', '100', '$410.20', '−$41,020.00', 'Settled'],
-  ['Oct 14, 2026 11:20', 'TSLA', 'Buy', '25', '$200.00', '−$5,000.00', 'Settled'],
 ]
 
 const watchRows = [
@@ -50,11 +39,15 @@ function AppShell({
   page,
   setPage,
   apiConnected,
+  account,
+  onSelectTicker,
   children,
 }: {
   page: Page
   setPage: (page: Page) => void
   apiConnected: boolean
+  account: Account
+  onSelectTicker: (ticker: string) => void
   children: React.ReactNode
 }) {
   const [cashOpen, setCashOpen] = useState(false)
@@ -69,7 +62,9 @@ function AppShell({
 
   const search = (event: FormEvent) => {
     event.preventDefault()
-    if (query.trim()) navigate('stock')
+    const symbol = query.trim().toUpperCase()
+    if (DEMO_QUOTES[symbol]) { onSelectTicker(symbol); setQuery('') }
+    else if (symbol) window.alert('No simulated quote for that ticker. Try AAPL, MSFT, NVDA, AMD, TSLA, or SMCI.')
   }
 
   return (
@@ -93,8 +88,8 @@ function AppShell({
           <div className="market-status">
             <span />
             <div>
-              <strong>Market open</strong>
-              <small>Closes 4:00 PM ET</small>
+              <strong>Demo mode</strong>
+              <small>Fixed simulated prices</small>
             </div>
           </div>
           <button className="mobile-trigger" type="button" onClick={() => setMobileOpen(!mobileOpen)}>
@@ -118,19 +113,19 @@ function AppShell({
           <div className="header-tools">
             <div className="connection-state">
               <span className={apiConnected ? 'connected' : ''} />
-              {apiConnected ? 'Live data' : 'Data locked'}
+              {apiConnected ? 'Demo data' : 'Scanner locked'}
             </div>
             <div className="cash-wrap">
               <button className="cash-button" type="button" onClick={() => setCashOpen(!cashOpen)}>
-                <span>Cash <strong>$51,230.00</strong></span>
-                <span className="positive">Day +$1,180.00</span>
+                <span>Cash <strong>{money(account.settledCash + account.unsettledCash)}</strong></span>
+                <span>Demo account</span>
                 <span className="chevron">⌄</span>
               </button>
               {cashOpen && (
                 <div className="cash-popover">
-                  <div><span>Settled cash</span><strong>$44,980.00</strong></div>
-                  <div><span>Unsettled cash</span><strong>$6,250.00</strong></div>
-                  <div><span>Stock equity</span><strong>$50,971.00</strong></div>
+                  <div><span>Settled cash</span><strong>{money(account.settledCash)}</strong></div>
+                  <div><span>Unsettled cash</span><strong>{money(account.unsettledCash)}</strong></div>
+                  <div><span>Stock equity</span><strong>{money(stockEquity(account))}</strong></div>
                   <button type="button" onClick={() => navigate('portfolio')}>View portfolio ledger</button>
                 </div>
               )}
@@ -183,32 +178,29 @@ function SummaryCard({
   )
 }
 
-function Dashboard({ setPage, apiConnected }: { setPage: (page: Page) => void; apiConnected: boolean }) {
+function Dashboard({ setPage, apiConnected, account, selectTicker }: { setPage: (page: Page) => void; apiConnected: boolean; account: Account; selectTicker: (ticker: string) => void }) {
   const [moverType, setMoverType] = useState('Gainers')
   return (
     <div className="page">
-      <PageIntro eyebrow="Dashboard / Overview" title="Market overview" action={<p className="as-of">Last updated <strong>10:42:15 AM</strong></p>} />
+      <PageIntro eyebrow="Dashboard / Overview" title="Market overview" action={<p className="as-of">Quotes <strong>simulated · fixed</strong></p>} />
       <section className="summary-grid" aria-label="Portfolio summary">
-        <SummaryCard label="Total portfolio value" value="$102,201.00" note="+$12,201.00 all time" variant="dark" />
-        <SummaryCard label="Total cash" value="$51,230.00" note="$44,980 settled · $6,250 pending" />
-        <SummaryCard label="Today’s P&L" value="+$1,180.00" note="+1.17% today" variant="positive" />
-        <SummaryCard label="Buying power" value="$44,980.00" note="Settled cash available" />
+        <SummaryCard label="Total portfolio value" value={money(totalValue(account))} note="Virtual account value" variant="dark" />
+        <SummaryCard label="Total cash" value={money(account.settledCash + account.unsettledCash)} note={`${money(account.settledCash)} settled · ${money(account.unsettledCash)} pending`} />
+        <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account))} note="Based on demo prices" variant="positive" />
+        <SummaryCard label="Buying power" value={money(account.settledCash)} note="Settled cash available" />
       </section>
 
       <section className="dashboard-split">
         <div className="panel allocation-panel">
           <div className="panel-heading">
-            <div><span className="card-label">Portfolio allocation</span><h2>$102,201.00</h2></div>
+            <div><span className="card-label">Portfolio allocation</span><h2>{money(totalValue(account))}</h2></div>
             <button className="text-button" type="button" onClick={() => setPage('portfolio')}>View portfolio →</button>
           </div>
           <div className="allocation-content">
-            <div className="donut" aria-label="50 percent cash, 41 percent Microsoft, 9 percent Apple">
-              <div><strong>50%</strong><span>Invested</span></div>
-            </div>
+            <div className="donut" aria-label="Demo portfolio allocation"><div><strong>{Math.round(stockEquity(account) / Math.max(1, totalValue(account)) * 100)}%</strong><span>Invested</span></div></div>
             <div className="legend">
-              <div><i className="swatch cash" /><span>Cash</span><strong>$51,230</strong><small>50.1%</small></div>
-              <div><i className="swatch msft" /><span>Microsoft</span><strong>$41,500</strong><small>40.6%</small></div>
-              <div><i className="swatch aapl" /><span>Apple</span><strong>$9,471</strong><small>9.3%</small></div>
+              <div><i className="swatch cash" /><span>Cash</span><strong>{money(account.settledCash + account.unsettledCash)}</strong></div>
+              {account.positions.map((position) => <div key={position.ticker}><i className="swatch aapl" /><span>{position.ticker}</span><strong>{money(position.shares * DEMO_QUOTES[position.ticker].price)}</strong></div>)}
             </div>
           </div>
         </div>
@@ -222,7 +214,7 @@ function Dashboard({ setPage, apiConnected }: { setPage: (page: Page) => void; a
             ['TSLA', 'Tesla Inc.', '$248.10', '−2.40%'],
             ['NVDA', 'NVIDIA Corp.', '$875.20', '+6.42%'],
           ].map((row) => (
-            <button className="watch-row" key={row[0]} type="button" onClick={() => setPage('stock')}>
+            <button className="watch-row" key={row[0]} type="button" onClick={() => selectTicker(row[0])}>
               <span className="ticker-logo">{row[0][0]}</span>
               <span><strong>{row[0]}</strong><small>{row[1]}</small></span>
               <span className="sparkline">⌁</span>
@@ -246,8 +238,8 @@ function Dashboard({ setPage, apiConnected }: { setPage: (page: Page) => void; a
         {!apiConnected ? (
           <div className="locked-state">
             <span className="lock-icon">×</span>
-            <h3>Live quotes locked</h3>
-            <p>Connect a provider key in Settings to unlock market data. Charts and chat keep working without a key.</p>
+            <h3>Demo scanner locked</h3>
+            <p>Enable the demo scanner in Settings. Trades use fixed simulated quotes, not real market data.</p>
             <button className="primary-button" type="button" onClick={() => setPage('settings')}>Add a key in Settings</button>
           </div>
         ) : (
@@ -256,7 +248,7 @@ function Dashboard({ setPage, apiConnected }: { setPage: (page: Page) => void; a
               <thead><tr><th>Ticker</th><th>Company name</th><th>Price</th><th>Change</th><th>Volume</th><th aria-label="Action" /></tr></thead>
               <tbody>
                 {movers.map((stock) => (
-                  <tr key={stock.ticker} onClick={() => setPage('stock')}>
+                  <tr key={stock.ticker} onClick={() => selectTicker(stock.ticker)}>
                     <td><span className="ticker-logo small">{stock.ticker[0]}</span><strong>{stock.ticker}</strong></td>
                     <td>{stock.name}</td><td className="mono">${stock.price.toFixed(2)}</td>
                     <td className={stock.change > 0 ? 'positive' : 'negative'}><Trend positive={stock.change > 0} /> {stock.change > 0 ? '+' : ''}{stock.change.toFixed(2)}%</td>
@@ -293,42 +285,43 @@ function PriceChart() {
   )
 }
 
-function StockDetail({ setPage, apiConnected }: { setPage: (page: Page) => void; apiConnected: boolean }) {
+function StockDetail({ setPage, ticker, account, onTrade }: { setPage: (page: Page) => void; ticker: string; account: Account; onTrade: (side: 'buy' | 'sell', ticker: string, shares: number) => string }) {
   const [side, setSide] = useState<'buy' | 'sell'>('buy')
   const [shares, setShares] = useState(10)
   const [timeframe, setTimeframe] = useState('1D')
   const [notice, setNotice] = useState('')
-  const total = (shares * 189.42).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
+  const quote = DEMO_QUOTES[ticker] ?? DEMO_QUOTES.AAPL
+  const total = money(shares * quote.price)
+  const owned = account.positions.find(position => position.ticker === ticker)?.shares ?? 0
   const execute = () => {
-    setNotice(`${side === 'buy' ? 'Buy' : 'Sell'} order preview ready for ${shares} AAPL shares.`)
-    window.setTimeout(() => setNotice(''), 3500)
+    if (!Number.isSafeInteger(shares) || shares < 1) { setNotice('Enter a positive whole number of shares.'); return }
+    if (!window.confirm(`${side === 'buy' ? 'Buy' : 'Sell'} ${shares} ${ticker} shares at ${money(quote.price)} each for ${total}?\n\nThis uses virtual money only.`)) return
+    setNotice(onTrade(side, ticker, shares))
   }
   return (
     <div className="page">
-      {notice && <div className="toast"><span>✓</span>{notice}</div>}
+      {notice && <div className="toast"><span>{/^(Bought|Sold)/.test(notice) ? '✓' : '!'}</span>{notice}</div>}
       <PageIntro
-        eyebrow="Market / AAPL"
-        title="Apple Inc."
+        eyebrow={`Market / ${ticker}`}
+        title={quote.name}
         action={<button className="secondary-button" type="button">＋ Add to watchlist</button>}
       />
       <div className="quote-strip">
-        <div className="quote-symbol"><span className="ticker-logo">A</span><div><strong>AAPL</strong><small>NASDAQ · USD</small></div></div>
-        <strong className="quote-price">$189.42</strong>
-        <span className="quote-change positive"><Trend /> +$2.24&nbsp;&nbsp;+1.20%</span>
-        <span className="quote-status"><i /> Live · 10:42:15 AM</span>
+        <div className="quote-symbol"><span className="ticker-logo">{ticker[0]}</span><div><strong>{ticker}</strong><small>Demo quote · USD</small></div></div>
+        <strong className="quote-price">{money(quote.price)}</strong>
+        <span className="quote-change">Fixed demo price</span>
+        <span className="quote-status">Simulated · Not live market data</span>
       </div>
       <section className="trade-layout">
         <div className="panel chart-panel">
           <div className="panel-heading">
-            <div><span className="card-label">Interactive price chart</span><h2>AAPL price</h2></div>
+            <div><span className="card-label">Interactive price chart</span><h2>{ticker} illustrative chart</h2></div>
             <div className="timeframes">{['1m', '5m', '1D', '1M'].map((item) => <button className={timeframe === item ? 'active' : ''} onClick={() => setTimeframe(item)} key={item} type="button">{item}</button>)}</div>
           </div>
           <PriceChart />
           <div className="key-stats">
-            <div><span>Open</span><strong>$187.50</strong></div>
-            <div><span>Day high</span><strong>$190.10</strong></div>
-            <div><span>Day low</span><strong>$185.82</strong></div>
-            <div><span>Volume</span><strong>52.4M</strong></div>
+            <div><span>Demo fill price</span><strong>{money(quote.price)}</strong></div>
+            <div><span>Chart</span><strong>Illustrative only</strong></div>
           </div>
         </div>
         <aside className="panel order-ticket">
@@ -340,17 +333,18 @@ function StockDetail({ setPage, apiConnected }: { setPage: (page: Page) => void;
           <label className="field-label">Order type</label>
           <div className="static-field">Market <span>Limit orders coming soon</span></div>
           <label className="field-label" htmlFor="shares">Number of shares</label>
-          <div className="number-field"><button type="button" onClick={() => setShares(Math.max(1, shares - 1))}>−</button><input id="shares" min="1" value={shares} onChange={(event) => setShares(Math.max(1, Number(event.target.value)))} type="number" /><button type="button" onClick={() => setShares(shares + 1)}>＋</button></div>
+          <div className="number-field"><button type="button" onClick={() => setShares(Math.max(1, shares - 1))}>−</button><input id="shares" min="1" value={shares} onChange={(event) => setShares(Number(event.target.value))} type="number" /><button type="button" onClick={() => setShares(shares + 1)}>＋</button></div>
           <div className="estimate">
-            <div><span>Estimated cost</span><strong>{total}</strong></div>
-            <p>{shares} shares × $189.42</p>
+            <div><span>{side === 'buy' ? 'Estimated cost' : 'Estimated proceeds'}</span><strong>{total}</strong></div>
+            <p>{shares} shares × {money(quote.price)}</p>
             <div><span>Estimated fee</span><strong>$0.00</strong></div>
           </div>
-          <div className="available"><span>Settled cash available</span><strong>$44,980.00</strong></div>
-          <button className="primary-button execute" disabled={!apiConnected} type="button" onClick={execute}>
-            {apiConnected ? `Review ${side} order` : 'Connect data key to trade'} <span>→</span>
+          <div className="available"><span>Settled cash available</span><strong>{money(account.settledCash)}</strong></div>
+          <div className="available"><span>{ticker} shares owned</span><strong>{owned}</strong></div>
+          <button className="primary-button execute" type="button" onClick={execute}>
+            {`Confirm ${side} order`} <span>→</span>
           </button>
-          <p className="ticket-note">Practice order · Virtual money only</p>
+          <p className="ticket-note">Fixed demo quotes · Virtual money only · No real trades</p>
         </aside>
       </section>
       <section className="panel discussion">
@@ -362,34 +356,46 @@ function StockDetail({ setPage, apiConnected }: { setPage: (page: Page) => void;
   )
 }
 
-function Portfolio() {
+function Portfolio({ account }: { account: Account }) {
+  const exportCsv = () => {
+    const rows = [['Date', 'Ticker', 'Side', 'Shares', 'Price', 'Total', 'Settlement'], ...account.transactions.map(t => [t.timestamp, t.ticker, t.side, String(t.shares), String(t.price), String(t.total), t.side === 'buy' || t.settled ? 'Settled' : t.settlementDate])]
+    const blob = new Blob([rows.map(row => row.join(',')).join('\n')], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a'); link.href = url; link.download = 'quantible-transactions.csv'; link.click(); URL.revokeObjectURL(url)
+  }
   return (
     <div className="page">
       <PageIntro eyebrow="Portfolio management" title="Portfolio & asset ledger" action={<button className="secondary-button" type="button">Export statement</button>} />
       <section className="summary-grid portfolio-summary">
-        <SummaryCard label="Portfolio value" value="$102,201.00" note="+1.17% today" variant="dark" />
-        <SummaryCard label="Cash balance" value="$51,230.00" note="$44,980 settled" />
-        <SummaryCard label="Stock equity" value="$50,971.00" note="Across 2 positions" />
-        <SummaryCard label="Unrealized P&L" value="+$951.00" note="+1.90% total" variant="positive" />
+        <SummaryCard label="Portfolio value" value={money(totalValue(account))} note="Virtual portfolio value" variant="dark" />
+        <SummaryCard label="Cash balance" value={money(account.settledCash + account.unsettledCash)} note={`${money(account.settledCash)} settled · ${money(account.unsettledCash)} pending`} />
+        <SummaryCard label="Stock equity" value={money(stockEquity(account))} note={`Across ${account.positions.length} positions`} />
+        <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account))} note="Based on demo prices" variant="positive" />
       </section>
       <section className="panel data-panel">
-        <div className="panel-heading"><div><span className="card-label">Current positions</span><h2>Your holdings</h2></div><span className="subtle">Live prices</span></div>
+        <div className="panel-heading"><div><span className="card-label">Current positions</span><h2>Your holdings</h2></div><span className="subtle">Fixed demo quotes</span></div>
         <div className="table-scroll">
           <table>
             <thead><tr><th>Ticker</th><th>Shares</th><th>Avg. cost</th><th>Price</th><th>Market value</th><th>Unrealized P&L</th></tr></thead>
-            <tbody>{positions.map((position) => <tr key={position.ticker}><td><span className="ticker-logo small">{position.ticker[0]}</span><strong>{position.ticker}</strong></td><td>{position.shares}</td><td className="mono">{position.average}</td><td className="mono">{position.price}</td><td className="mono">{position.value}</td><td className="positive"><Trend /> {position.pnl} <small>{position.percent}</small></td></tr>)}</tbody>
+            <tbody>{account.positions.length === 0 ? <tr><td colSpan={6}>No holdings yet. Visit the Stock Detail page to buy shares.</td></tr> : account.positions.map((position) => {
+              const price = DEMO_QUOTES[position.ticker]?.price ?? 0
+              const pnl = (price - position.averageCost) * position.shares
+              return <tr key={position.ticker}><td><span className="ticker-logo small">{position.ticker[0]}</span><strong>{position.ticker}</strong></td><td>{position.shares}</td><td className="mono">{money(position.averageCost)}</td><td className="mono">{money(price)}</td><td className="mono">{money(price * position.shares)}</td><td className={pnl >= 0 ? 'positive' : 'negative'}>{money(pnl)}</td></tr>
+            })}</tbody>
           </table>
         </div>
       </section>
       <section className="panel data-panel">
         <div className="panel-heading">
           <div><span className="card-label">Immutable ledger</span><h2>Transaction history</h2></div>
-          <div className="button-pair"><button className="secondary-button" type="button">Filter</button><button className="secondary-button" type="button">Export CSV</button></div>
+          <div className="button-pair"><button className="secondary-button" type="button">Filter</button><button className="secondary-button" type="button" onClick={exportCsv}>Export CSV</button></div>
         </div>
         <div className="table-scroll">
           <table>
             <thead><tr><th>Date / time</th><th>Ticker</th><th>Action</th><th>Shares</th><th>Fill price</th><th>Net total</th><th>Settlement</th></tr></thead>
-            <tbody>{ledger.map((row, index) => <tr key={index}>{row.map((cell, col) => <td className={col === 2 ? `action ${cell.toLowerCase()}` : col === 6 ? 'settlement' : 'mono'} key={col}>{cell}</td>)}</tr>)}</tbody>
+            <tbody>{account.transactions.length === 0 ? <tr><td colSpan={7}>No trades yet. Your simulated orders will appear here.</td></tr> : account.transactions.map((t) => <tr key={t.id}>
+              <td className="mono">{new Date(t.timestamp).toLocaleString()}</td><td className="mono">{t.ticker}</td><td className={`action ${t.side}`}>{t.side === 'buy' ? 'Buy' : 'Sell'}</td><td className="mono">{t.shares}</td><td className="mono">{money(t.price)}</td><td className="mono">{t.side === 'buy' ? '−' : '+'}{money(t.total)}</td><td className="settlement">{t.side === 'buy' || t.settled ? 'Settled' : `Pending until ${t.settlementDate}`}</td>
+            </tr>)}</tbody>
           </table>
         </div>
       </section>
@@ -478,25 +484,25 @@ function Chat() {
   )
 }
 
-function Settings({ apiConnected, setApiConnected }: { apiConnected: boolean; setApiConnected: (connected: boolean) => void }) {
+function Settings({ apiConnected, setApiConnected, resetAccount }: { apiConnected: boolean; setApiConnected: (connected: boolean) => void; resetAccount: () => void }) {
   const [provider, setProvider] = useState('Alpaca')
   const [saved, setSaved] = useState(false)
   return (
     <div className="page settings-page">
       <PageIntro eyebrow="Account / Settings" title="Settings" />
-      {saved && <div className="success-banner"><span>✓</span><div><strong>Market data key verified</strong><p>Your scanner and practice trade prices are now live.</p></div></div>}
+      {saved && <div className="success-banner"><span>✓</span><div><strong>Market data key verified</strong><p>Demo scanner enabled. Quotes remain fixed simulated prices.</p></div></div>}
       <section className="panel settings-section">
-        <div className="settings-title"><span className="settings-index">01</span><div><h2>Market data key</h2><p>Used for quotes, the scanner, and practice-trade prices.</p></div><span className={apiConnected ? 'status-pill verified' : 'status-pill'}>{apiConnected ? 'Verified' : 'Not connected'}</span></div>
+        <div className="settings-title"><span className="settings-index">01</span><div><h2>Demo market data controls</h2><p>This is a visual-only prototype. No actual API verification is implemented.</p></div><span className={apiConnected ? 'status-pill verified' : 'status-pill'}>{apiConnected ? 'Verified' : 'Not connected'}</span></div>
         <div className="settings-form">
           <label>Provider<select value={provider} onChange={(event) => setProvider(event.target.value)}><option>Alpaca</option><option>Massive</option><option>Finnhub</option><option>Webull</option></select></label>
-          <label>Key ID<input defaultValue={apiConnected ? '••••••••a9F2' : ''} placeholder="Enter key ID" /></label>
-          <label>Secret<input type="password" defaultValue={apiConnected ? 'password' : ''} placeholder="Enter secret" /></label>
+          <label>Key ID<input defaultValue="" placeholder="Enter key ID" /></label>
+          <label>Secret<input type="password" defaultValue="" placeholder="Enter secret" /></label>
         </div>
-        {provider === 'Webull' && <label className="warning-check"><input type="checkbox" /> <span><strong>Real-money account notice</strong> Quantible only reads Webull market data and never places orders.</span></label>}
-        <div className="settings-actions"><p>{apiConnected ? 'Verified October 20, 2026 · Credentials encrypted' : 'Credentials are encrypted at rest.'}</p><div className="button-pair">{apiConnected && <button className="danger-button" type="button" onClick={() => setApiConnected(false)}>Remove key</button>}<button className="primary-button compact" type="button" onClick={() => { setApiConnected(true); setSaved(true); window.setTimeout(() => setSaved(false), 4000) }}>{apiConnected ? 'Replace & verify' : 'Verify key'}</button></div></div>
+        {provider === 'Webull' && <label className="warning-check"><input type="checkbox" /> <span><strong>Demo safety notice</strong> No real brokerage account is connected. Do not enter real brokerage keys.</span></label>}
+        <div className="settings-actions"><p>{apiConnected ? 'Demo indicator only · Do not enter real credentials' : 'Do not enter real credentials in this prototype.'}</p><div className="button-pair">{apiConnected && <button className="danger-button" type="button" onClick={() => setApiConnected(false)}>Remove key</button>}<button className="primary-button compact" type="button" onClick={() => { setApiConnected(true); setSaved(true); window.setTimeout(() => setSaved(false), 4000) }}>{apiConnected ? 'Toggle demo key' : 'Enable demo scanner'}</button></div></div>
       </section>
       <section className="panel settings-row"><span className="settings-index">02</span><div><h2>Chart data</h2><p>TradingView’s free chart widget uses its own data. No provider key needed.</p></div><span className="status-pill verified">Always available</span></section>
-      <section className="panel settings-row danger-row"><span className="settings-index">03</span><div><h2>Reset my account</h2><p>Start over with $100,000 virtual cash. Your previous run will be archived.</p></div><button className="danger-button" type="button">Reset my account</button></section>
+      <section className="panel settings-row danger-row"><span className="settings-index">03</span><div><h2>Reset my account</h2><p>Start over with $100,000 virtual cash. This permanently clears your local demo transactions.</p></div><button className="danger-button" type="button" onClick={resetAccount}>Reset my account</button></section>
       <section className="panel settings-row"><span className="settings-index">04</span><div><h2>Help & feedback</h2><p>Send a support ticket to the Quantible admin team.</p></div><button className="secondary-button" type="button">Open a ticket →</button></section>
     </div>
   )
@@ -560,16 +566,35 @@ function Login({ onLogin }: { onLogin: () => void }) {
 export default function App() {
   const [signedIn, setSignedIn] = useState(false)
   const [page, setPage] = useState<Page>('dashboard')
+  const [ticker, setTicker] = useState('AAPL')
   const [apiConnected, setApiConnected] = useState(true)
-  const content = useMemo(() => {
-    if (page === 'dashboard') return <Dashboard setPage={setPage} apiConnected={apiConnected} />
-    if (page === 'stock') return <StockDetail setPage={setPage} apiConnected={apiConnected} />
-    if (page === 'portfolio') return <Portfolio />
+  const [account, setAccount] = useState<Account>(loadAccount)
+  useEffect(() => { saveAccount(account) }, [account])
+  // Settle due simulated sale proceeds on re-entry to the app.
+  useEffect(() => {
+    const update = () => setAccount(previous => settleDue(previous))
+    window.addEventListener('focus', update)
+    return () => window.removeEventListener('focus', update)
+  }, [])
+  const selectTicker = (next: string) => {
+    if (DEMO_QUOTES[next]) setTicker(next)
+    setPage('stock')
+  }
+  const trade = (side: 'buy' | 'sell', symbol: string, shares: number) => {
+    const result = submitTrade(account, side, symbol, shares)
+    if (result.error) return result.error
+    if (!result.account) return 'Unable to complete order.'
+    setAccount(result.account)
+    return `${side === 'buy' ? 'Bought' : 'Sold'} ${shares} ${symbol} shares for ${money(shares * DEMO_QUOTES[symbol].price)}. ${side === 'sell' ? 'Proceeds are unsettled until the next business day (weekends excluded).' : 'Your portfolio has been updated.'}`
+  }
+  const content = (() => {
+    if (page === 'dashboard') return <Dashboard setPage={setPage} apiConnected={apiConnected} account={account} selectTicker={selectTicker} />
+    if (page === 'stock') return <StockDetail setPage={setPage} ticker={ticker} account={account} onTrade={trade} />
+    if (page === 'portfolio') return <Portfolio account={account} />
     if (page === 'watchlists') return <Watchlists setPage={setPage} />
     if (page === 'chat') return <Chat />
-    return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} />
-  }, [page, apiConnected])
-
+    return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) setAccount(initialAccount()) }} />
+  })()
   if (!signedIn) return <Login onLogin={() => setSignedIn(true)} />
-  return <AppShell page={page} setPage={setPage} apiConnected={apiConnected}>{content}</AppShell>
+  return <AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker}>{content}</AppShell>
 }
