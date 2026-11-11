@@ -49,3 +49,5 @@ Access the interactive website directly through the link above.
 - User authentication
 - Functional community chat
 - Transaction history and cash settlement rules
+- Manage account function
+- Adding same symbol remove current symbol and replace it and fetch data for columns from Yahoo Finance
