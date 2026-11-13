@@ -1,4 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { supabase, authConfigured } from './supabase'
 import { WatchlistState, addSymbol, createList, loadWatchlists, removeSymbol, renameList, saveWatchlists } from './watchlists'
 import { Account, DEMO_QUOTES, initialAccount, loadAccount, money, saveAccount, settleDue, stockEquity, submitTrade, totalValue, unrealizedPnL } from './trading'
 
@@ -42,6 +44,8 @@ function AppShell({
   apiConnected,
   account,
   onSelectTicker,
+  onSignOut,
+  userEmail,
   children,
 }: {
   page: Page
@@ -49,6 +53,8 @@ function AppShell({
   apiConnected: boolean
   account: Account
   onSelectTicker: (ticker: string) => void
+  onSignOut: () => void
+  userEmail: string
   children: React.ReactNode
 }) {
   const [cashOpen, setCashOpen] = useState(false)
@@ -178,6 +184,8 @@ function AppShell({
                 </div>
               )}
             </div>
+            <span className="account-email" title={userEmail}>{userEmail}</span>
+            <button className="signout-button" type="button" onClick={onSignOut}>Log out</button>
             <button className="settings-button" type="button" onClick={() => navigate('settings')} aria-label="Open settings">
               <span className="gear-icon" aria-hidden="true" />
             </button>
@@ -659,70 +667,92 @@ function Settings({ apiConnected, setApiConnected, resetAccount }: { apiConnecte
   )
 }
 
-function Login({ onLogin }: { onLogin: () => void }) {
+type LoginMode = 'login' | 'signup' | 'reset'
+
+function Login() {
+  const [mode, setMode] = useState<LoginMode>('login')
   const [showPassword, setShowPassword] = useState(false)
-  const submit = (event: FormEvent) => {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const chooseMode = (next: LoginMode) => { setMode(next); setMessage(''); setError(''); setPassword('') }
+  const submit = async (event: FormEvent) => {
     event.preventDefault()
-    onLogin()
+    if (!supabase) return
+    setBusy(true); setMessage(''); setError('')
+    try {
+      if (mode === 'signup') {
+        const { data, error: authError } = await supabase.auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: window.location.origin } })
+        if (authError) throw authError
+        if (!data.session) setMessage('Check your email for a confirmation link, then log in. If the email is already registered, use the password reset option.')
+        else setMessage('Account created successfully.')
+      } else if (mode === 'reset') {
+        const { error: authError } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin })
+        if (authError) throw authError
+        setMessage('If an account exists for this email, a recovery link will be sent.')
+      } else {
+        const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
+        if (authError) throw authError
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to complete authentication.')
+    } finally { setBusy(false) }
   }
   return (
     <main className="login-page">
-      <header className="login-header">
-        <div className="brand">
-          <Mark />
-          <span>Quantible</span>
-        </div>
-        <span>Practice markets. Build confidence.</span>
-      </header>
-      <div className="login-ambient" aria-hidden="true">
-        <span>NVDA</span><i>+6.42%</i><span>AAPL</span><i>+1.20%</i><span>TSLA</span><i>−2.40%</i>
-      </div>
+      <header className="login-header"><div className="brand"><Mark /><span>Quantible</span></div><span>Practice markets. Build confidence.</span></header>
+      <div className="login-ambient" aria-hidden="true"><span>NVDA</span><i>+6.42%</i><span>AAPL</span><i>+1.20%</i><span>TSLA</span><i>−2.40%</i></div>
       <section className="login-card">
         <div className="login-card-heading">
-          <span className="card-label">Account access</span>
-          <h1>Welcome back.</h1>
-          <p>Log in to continue to your simulated portfolio.</p>
+          <span className="card-label">Secure account access</span>
+          <h1>{mode === 'signup' ? 'Create account.' : mode === 'reset' ? 'Reset password.' : 'Welcome back.'}</h1>
+          <p>{mode === 'signup' ? 'Register for a Quantible simulation account.' : mode === 'reset' ? 'Receive a recovery link by email.' : 'Log in to access your simulation.'}</p>
         </div>
+        {!authConfigured && <p className="auth-error" role="alert">Authentication is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your local .env file and restart Vite. See SUPABASE_AUTH_SETUP.md.</p>}
         <form onSubmit={submit}>
-          <label>
-            Username or email
-            <input type="email" defaultValue="trader@quantible.dev" required />
-          </label>
-          <label>
-            Password
-            <div className="password-field">
-              <input type={showPassword ? 'text' : 'password'} defaultValue="practice123" required />
-              <button type="button" onClick={() => setShowPassword(!showPassword)}>{showPassword ? 'Hide' : 'Show'}</button>
-            </div>
-          </label>
-          <button className="primary-button login-button" type="submit">Log in to Quantible <span>→</span></button>
+          <label>Email address<input type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" required /></label>
+          {mode !== 'reset' && <label>Password<div className="password-field"><input type={showPassword ? 'text' : 'password'} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={event => setPassword(event.target.value)} minLength={6} required placeholder="Enter your password" /><button type="button" onClick={() => setShowPassword(!showPassword)}>{showPassword ? 'Hide' : 'Show'}</button></div></label>}
+          {error && <p className="auth-error" role="alert">{error}</p>}
+          {message && <p className="auth-success" role="status">{message}</p>}
+          <button disabled={!authConfigured || busy} className="primary-button login-button" type="submit">{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Send reset email' : 'Log in to Quantible'} <span>→</span></button>
         </form>
         <div className="login-links">
-          <button type="button">Forgot password?</button>
-          <button type="button">Create account</button>
+          <button type="button" onClick={() => chooseMode(mode === 'reset' ? 'login' : 'reset')}>{mode === 'reset' ? 'Back to log in' : 'Forgot password?'}</button>
+          <button type="button" onClick={() => chooseMode(mode === 'signup' ? 'login' : 'signup')}>{mode === 'signup' ? 'Log in' : 'Create account'}</button>
         </div>
-        <div className="simulation-notice">
-          <Mark />
-          <p><strong>Simulation environment</strong>Quantible uses virtual money only. No real funds are deposited or traded.</p>
-        </div>
+        <div className="simulation-notice"><Mark /><p><strong>Simulation environment</strong>Quantible uses virtual money only. No real funds are deposited or traded.</p></div>
       </section>
-      <footer className="login-footer">
-        <span>© 2026 Quantible</span>
-        <span>Educational trading simulator</span>
-      </footer>
+      <footer className="login-footer"><span>© 2026 Quantible</span><span>Educational trading simulator</span></footer>
     </main>
   )
 }
 
-export default function App() {
-  const [signedIn, setSignedIn] = useState(false)
+function RecoverPassword({ onDone }: { onDone: () => void }) {
+  const [password, setPassword] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const update = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!supabase) return
+    setBusy(true)
+    const { error } = await supabase.auth.updateUser({ password })
+    setBusy(false)
+    if (error) setMessage(error.message)
+    else { setMessage('Password changed successfully.'); setPassword(''); onDone() }
+  }
+  return <main className="login-page"><section className="login-card"><h1>Choose a new password</h1><form onSubmit={update}><label>New password<input type="password" value={password} onChange={event => setPassword(event.target.value)} minLength={6} autoComplete="new-password" required /></label><button className="primary-button login-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Update password'}</button></form>{message && <p role="status">{message}</p>}</section></main>
+}
+
+function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; userEmail: string; onSignOut: () => void }) {
   const [page, setPage] = useState<Page>('dashboard')
   const [ticker, setTicker] = useState('AAPL')
   const [apiConnected, setApiConnected] = useState(true)
-  const [account, setAccount] = useState<Account>(loadAccount)
-  const [watchlists, setWatchlists] = useState<WatchlistState>(loadWatchlists)
-  useEffect(() => { saveWatchlists(watchlists) }, [watchlists])
-  useEffect(() => { saveAccount(account) }, [account])
+  const [account, setAccount] = useState<Account>(() => loadAccount(userId))
+  const [watchlists, setWatchlists] = useState<WatchlistState>(() => loadWatchlists(userId))
+  useEffect(() => { saveWatchlists(watchlists, userId) }, [watchlists, userId])
+  useEffect(() => { saveAccount(account, userId) }, [account, userId])
   // Settle due simulated sale proceeds on re-entry to the app.
   useEffect(() => {
     const update = () => setAccount(previous => settleDue(previous))
@@ -754,6 +784,31 @@ export default function App() {
     if (page === 'chat') return <Chat />
     return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) setAccount(initialAccount()) }} />
   })()
-  if (!signedIn) return <Login onLogin={() => setSignedIn(true)} />
-  return <AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker}>{content}</AppShell>
+  return <AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} onSignOut={onSignOut}>{content}</AppShell>
+}
+
+export default function App() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [recovering, setRecovering] = useState(false)
+  const [authError, setAuthError] = useState('')
+  useEffect(() => {
+    if (!supabase) { setLoading(false); return }
+    let mounted = true
+    const client = supabase
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, nextSession) => {
+      if (!mounted) return
+      setSession(nextSession)
+      if (event === 'PASSWORD_RECOVERY') setRecovering(true)
+      if (event === 'SIGNED_OUT') setRecovering(false)
+    })
+    client.auth.getSession().then(({ data, error }) => {
+      if (mounted) { if (error) setAuthError(error.message); setSession(data.session); setLoading(false) }
+    }).catch(error => { if (mounted) { setAuthError(String(error)); setLoading(false) } })
+    return () => { mounted = false; subscription.unsubscribe() }
+  }, [])
+  if (loading) return <main className="login-page"><p>Loading Quantible…</p></main>
+  if (recovering) return <RecoverPassword onDone={() => setRecovering(false)} />
+  if (!session?.user) return <><Login />{authError && <p role="alert">{authError}</p>}</>
+  return <QuantibleWorkspace key={session.user.id} userId={session.user.id} userEmail={session.user.email ?? 'Signed-in user'} onSignOut={() => { void supabase?.auth.signOut() }} />
 }

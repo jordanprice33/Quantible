@@ -11,9 +11,9 @@ export const initialWatchlists = (): WatchlistState => ({
   ],
 })
 export const cleanSymbol = (input: string) => input.trim().toUpperCase()
-export function loadWatchlists(): WatchlistState {
+export function loadWatchlists(userId: string): WatchlistState {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = localStorage.getItem(`${KEY}:${userId}`)
     if (!raw) return initialWatchlists()
     const parsed = JSON.parse(raw) as WatchlistState
     if (!Array.isArray(parsed.lists) || !parsed.lists.length || !parsed.lists.every(list =>
@@ -24,8 +24,8 @@ export function loadWatchlists(): WatchlistState {
     return { lists: parsed.lists, activeId }
   } catch { return initialWatchlists() }
 }
-export function saveWatchlists(state: WatchlistState): void {
-  try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* App still works without local storage. */ }
+export function saveWatchlists(state: WatchlistState, userId: string): void {
+  try { localStorage.setItem(`${KEY}:${userId}`, JSON.stringify(state)) } catch { /* App still works without local storage. */ }
 }
 export function addSymbol(state: WatchlistState, id: string, input: string): { next?: WatchlistState; error?: string } {
   const symbol = cleanSymbol(input)
