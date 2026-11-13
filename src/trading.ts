@@ -57,17 +57,17 @@ export function settleDue(account: Account, now = new Date()): Account {
     transactions: account.transactions.map(t => pending.some(p => p.id === t.id) ? { ...t, settled: true } : t),
   }
 }
-export function loadAccount(): Account {
+export function loadAccount(userId: string): Account {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(`${STORAGE_KEY}:${userId}`)
     if (!raw) return initialAccount()
     const saved = JSON.parse(raw) as Account
     if (!Number.isFinite(saved.settledCash) || !Number.isFinite(saved.unsettledCash) || !Array.isArray(saved.positions) || !Array.isArray(saved.transactions)) return initialAccount()
     return settleDue(saved)
   } catch { return initialAccount() }
 }
-export function saveAccount(account: Account) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(account)) } catch { /* Storage may be blocked; app remains usable until refresh. */ }
+export function saveAccount(account: Account, userId: string) {
+  try { localStorage.setItem(`${STORAGE_KEY}:${userId}`, JSON.stringify(account)) } catch { /* Storage may be blocked; app remains usable until refresh. */ }
 }
 export function submitTrade(account: Account, side: 'buy' | 'sell', ticker: string, shares: number, now = new Date()): { account?: Account; error?: string } {
   const quote = DEMO_QUOTES[ticker]
