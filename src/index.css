@@ -468,3 +468,15 @@ td.settlement { color: #52605a; font-size: 9px; text-transform: uppercase; }
 .chat-page .messages { min-height: 220px; max-height: 570px; overflow-y: auto; }
 .chat-page .composer button:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 680px) { .room-sidebar .room-search, .room-sidebar .create-room, .room-sidebar .chat-note { display: block; } .room-sidebar { flex-wrap: wrap; gap: 4px; } .room-sidebar .chat-create-form { flex-basis: 100%; } .chat-page .messages { max-height: 450px; } }
+
+/* Feature 7: watchlist deletion and demo-price alerts */
+.delete-watchlist { color: #a23a3a !important; }
+.alert-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.alert-met, .alert-pending { font-size: 10px; padding: 6px 8px; border-radius: 4px; }
+.alert-met { color: #11623c; background: #e4f7ed; }
+.alert-pending { color: #685829; background: #fff6dd; }
+@media (max-width: 750px) {
+  .selected-stock { flex-wrap: wrap; }
+  .alert-actions { width: 100%; }
+  .page .button-pair { flex-wrap: wrap; }
+}

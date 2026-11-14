@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, authConfigured } from './supabase'
-import { WatchlistState, addSymbol, createList, loadWatchlists, removeSymbol, renameList, saveWatchlists } from './watchlists'
+import { WatchlistState, addSymbol, alertKey, clearPriceAlert, createList, deleteList, loadWatchlists, removeSymbol, renameList, saveWatchlists, setPriceAlert } from './watchlists'
 import { Account, DEMO_QUOTES, initialAccount, loadAccount, money, saveAccount, settleDue, stockEquity, submitTrade, totalValue, unrealizedPnL } from './trading'
 
 type Page = 'dashboard' | 'stock' | 'portfolio' | 'watchlists' | 'chat' | 'settings'
@@ -160,6 +160,7 @@ function AppShell({
                 onClick={() => navigate(item)}
               >
                 {item[0].toUpperCase() + item.slice(1)}
+                {item === 'chat' && <span className="nav-badge">3</span>}
               </button>
             ))}
           </nav>
@@ -551,10 +552,39 @@ function Watchlists({ watchlists, setWatchlists, selectTicker }: { watchlists: W
     setSelected('')
     setNotice(`${currentSymbol} removed.`)
   }
+  const removeList = () => {
+    if (watchlists.lists.length <= 1) { setNotice('Create another watchlist before deleting your last one.'); return }
+    if (!window.confirm(`Delete the entire "${active.name}" watchlist and its price alerts? This cannot be undone.`)) return
+    const result = deleteList(watchlists, active.id)
+    if (result.error) { setNotice(result.error); return }
+    if (result.next) { setWatchlists(result.next); setSelected(''); setNotice(`Deleted ${active.name}.`) }
+  }
+  const selectedAlert = watchlists.alerts?.[alertKey(active.id, currentSymbol)]
+  const editAlert = () => {
+    if (!currentSymbol) return
+    const directionInput = window.prompt(`Alert for ${currentSymbol}: enter above or below`, selectedAlert?.direction ?? 'above')
+    if (directionInput === null) return
+    const direction = directionInput.trim().toLowerCase()
+    if (direction !== 'above' && direction !== 'below') { setNotice('Choose "above" or "below".'); return }
+    const targetInput = window.prompt(`Notify in this page when the demo price is ${direction} what dollar amount?`, selectedAlert ? String(selectedAlert.target) : '')
+    if (targetInput === null) return
+    if (!targetInput.trim()) { setNotice('Enter a target price.'); return }
+    const result = setPriceAlert(watchlists, active.id, currentSymbol, direction, Number(targetInput))
+    if (result.error) { setNotice(result.error); return }
+    if (result.next) { setWatchlists(result.next); setNotice(`${currentSymbol} demo-price alert saved.`) }
+  }
+  const removeAlert = () => {
+    if (!currentSymbol) return
+    setWatchlists(clearPriceAlert(watchlists, active.id, currentSymbol))
+    setNotice(`Removed ${currentSymbol} alert.`)
+  }
+  const demoPrice = DEMO_QUOTES[currentSymbol]?.price
+  const targetMet = selectedAlert && demoPrice !== undefined &&
+    (selectedAlert.direction === 'above' ? demoPrice >= selectedAlert.target : demoPrice <= selectedAlert.target)
   return (
     <div className="page">
       {notice && <div className="toast" role="status"><span>ⓘ</span>{notice}</div>}
-      <PageIntro eyebrow="Watchlists" title={`${active.name} (${active.symbols.length})`} action={<div className="button-pair"><button className="secondary-button" type="button" onClick={add}>＋ Add symbol</button><button className="secondary-button" type="button" onClick={rename}>Rename</button><button className="primary-button compact" type="button" onClick={create}>New watchlist</button></div>} />
+      <PageIntro eyebrow="Watchlists" title={`${active.name} (${active.symbols.length})`} action={<div className="button-pair"><button className="secondary-button" type="button" onClick={add}>＋ Add symbol</button><button className="secondary-button" type="button" onClick={rename}>Rename</button><button className="secondary-button delete-watchlist" type="button" onClick={removeList}>Delete list</button><button className="primary-button compact" type="button" onClick={create}>New watchlist</button></div>} />
       <section className="watchlist-layout">
         <aside className="panel list-sidebar">
           <span className="card-label">My watchlists</span>
@@ -576,16 +606,21 @@ function Watchlists({ watchlists, setWatchlists, selectTicker }: { watchlists: W
                   <td className="mono">{quote ? money(quote.price) : sample?.[1] ?? '—'}</td>
                   <td className={sample ? sample[2].startsWith('+') ? 'positive' : 'negative' : 'mono'}>{sample?.[2] ?? '—'}</td>
                   <td className="mono">{sample?.[3] ?? '—'}</td>
-                  <td className="mono">{sample?.[4] ?? 'Not set'}</td>
+                  <td className="mono">{watchlists.alerts?.[alertKey(active.id, symbol)] ? `${watchlists.alerts[alertKey(active.id, symbol)].direction === 'above' ? 'Above' : 'Below'} ${money(watchlists.alerts[alertKey(active.id, symbol)].target)}` : 'Not set'}</td>
                   <td className="mono">{sample?.[5] ?? '—'}</td>
                 </tr>
               })}</tbody>
             </table>
           </div>
-          <p className="watch-help">Demo/sample values only · No live feed or functioning price alerts</p>
+          <p className="watch-help">Price alerts compare against static simulated quotes while you are viewing this page. They do not monitor live markets, run in the background, or send push/email notifications. Unavailable symbols cannot be evaluated.</p>
           {currentSymbol && <div className="selected-stock">
             <div><span className="ticker-logo">{currentSymbol[0]}</span><div><span className="card-label">Selected symbol</span><h2>{currentSymbol}</h2></div></div>
             <div className="mini-chart">⌁</div>
+            <div className="alert-actions">
+              <button className="secondary-button" type="button" onClick={editAlert}>{selectedAlert ? 'Edit price alert' : 'Set price alert'}</button>
+              {selectedAlert && <button className="secondary-button" type="button" onClick={removeAlert}>Remove alert</button>}
+              {selectedAlert && <span className={targetMet ? 'alert-met' : 'alert-pending'} role="status">{demoPrice === undefined ? 'Demo price unavailable' : targetMet ? `Target met at demo price ${money(demoPrice)}` : `Target not met · Demo ${money(demoPrice)}`}</span>}
+            </div>
             <div className="button-pair"><button className="secondary-button" type="button" onClick={remove}>Remove symbol</button><button className="primary-button compact" type="button" onClick={() => selectTicker(currentSymbol)} disabled={!DEMO_QUOTES[currentSymbol]}>Trade {currentSymbol}</button></div>
           </div>}
         </div>
