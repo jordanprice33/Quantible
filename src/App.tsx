@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
+import { useCloudSnapshot } from './useCloudSnapshot'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, authConfigured } from './supabase'
 import { WatchlistState, addSymbol, alertKey, clearPriceAlert, createList, deleteList, loadWatchlists, removeSymbol, renameList, saveWatchlists, setPriceAlert } from './watchlists'
@@ -160,6 +161,7 @@ function AppShell({
                 onClick={() => navigate(item)}
               >
                 {item[0].toUpperCase() + item.slice(1)}
+                
               </button>
             ))}
           </nav>
@@ -338,18 +340,21 @@ function PriceChart() {
   )
 }
 
-function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { setPage: (page: Page) => void; ticker: string; account: Account; onTrade: (side: 'buy' | 'sell', ticker: string, shares: number) => string; onAddToWatchlist: (symbol: string) => string }) {
+function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { setPage: (page: Page) => void; ticker: string; account: Account; onTrade: (side: 'buy' | 'sell', ticker: string, shares: number) => Promise<string>; onAddToWatchlist: (symbol: string) => string }) {
   const [side, setSide] = useState<'buy' | 'sell'>('buy')
   const [shares, setShares] = useState(10)
   const [timeframe, setTimeframe] = useState('1D')
   const [notice, setNotice] = useState('')
+  const [executing, setExecuting] = useState(false)
   const quote = DEMO_QUOTES[ticker] ?? DEMO_QUOTES.AAPL
   const total = money(shares * quote.price)
   const owned = account.positions.find(position => position.ticker === ticker)?.shares ?? 0
-  const execute = () => {
+  const execute = async () => {
+    if (executing) return
     if (!Number.isSafeInteger(shares) || shares < 1) { setNotice('Enter a positive whole number of shares.'); return }
     if (!window.confirm(`${side === 'buy' ? 'Buy' : 'Sell'} ${shares} ${ticker} shares at ${money(quote.price)} each for ${total}?\n\nThis uses virtual money only.`)) return
-    setNotice(onTrade(side, ticker, shares))
+    setExecuting(true)
+    try { setNotice(await onTrade(side, ticker, shares)) } finally { setExecuting(false) }
   }
   return (
     <div className="page">
@@ -394,8 +399,8 @@ function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { 
           </div>
           <div className="available"><span>Settled cash available</span><strong>{money(account.settledCash)}</strong></div>
           <div className="available"><span>{ticker} shares owned</span><strong>{owned}</strong></div>
-          <button className="primary-button execute" type="button" onClick={execute}>
-            {`Confirm ${side} order`} <span>→</span>
+          <button className="primary-button execute" type="button" onClick={execute} disabled={executing}>
+            {executing ? 'Saving order…' : `Confirm ${side} order`} <span>→</span>
           </button>
           <p className="ticket-note">Fixed demo quotes · Virtual money only · No real trades</p>
         </aside>
@@ -868,16 +873,24 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
   const [page, setPage] = useState<Page>('dashboard')
   const [ticker, setTicker] = useState('AAPL')
   const [apiConnected, setApiConnected] = useState(true)
-  const [account, setAccount] = useState<Account>(() => loadAccount(userId))
-  const [watchlists, setWatchlists] = useState<WatchlistState>(() => loadWatchlists(userId))
-  useEffect(() => { saveWatchlists(watchlists, userId) }, [watchlists, userId])
-  useEffect(() => { saveAccount(account, userId) }, [account, userId])
-  // Settle due simulated sale proceeds on re-entry to the app.
+  const accountCloud = useCloudSnapshot<Account>('account', userId, loadAccount, saveAccount)
+  const listCloud = useCloudSnapshot<WatchlistState>('watchlists', userId, loadWatchlists, saveWatchlists)
+  const account = accountCloud.value
+  const watchlists = listCloud.value
+  const ready = accountCloud.ready && listCloud.ready
+  const saving = accountCloud.saving || listCloud.saving
+  const storageError = accountCloud.error || listCloud.error
+
+  // Settle due demo proceeds when the window gains focus.
   useEffect(() => {
-    const update = () => setAccount(previous => settleDue(previous))
+    const update = () => {
+      if (!accountCloud.ready || accountCloud.saving) return
+      const next = settleDue(accountCloud.value)
+      if (next !== accountCloud.value) void accountCloud.apply(next)
+    }
     window.addEventListener('focus', update)
     return () => window.removeEventListener('focus', update)
-  }, [])
+  }, [accountCloud.ready, accountCloud.saving, accountCloud.value, accountCloud.apply])
   const selectTicker = (next: string) => {
     if (DEMO_QUOTES[next]) setTicker(next)
     setPage('stock')
@@ -885,25 +898,26 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
   const addToWatchlist = (symbol: string) => {
     const list = watchlists.lists.find(item => item.id === watchlists.activeId) ?? watchlists.lists[0]
     const result = addSymbol(watchlists, list.id, symbol)
-    if (result.next) { setWatchlists(result.next); return `${symbol} added to ${list.name}.` }
+    if (result.next) { void listCloud.apply(result.next); return `${symbol} added to ${list.name}. (Saving to cloud…)` }
     return result.error ?? 'Unable to add symbol.'
   }
-  const trade = (side: 'buy' | 'sell', symbol: string, shares: number) => {
+  const trade = async (side: 'buy' | 'sell', symbol: string, shares: number): Promise<string> => {
     const result = submitTrade(account, side, symbol, shares)
     if (result.error) return result.error
     if (!result.account) return 'Unable to complete order.'
-    setAccount(result.account)
+    if (!await accountCloud.apply(result.account)) return 'Trade was not saved. Please reload your cloud account and retry.'
     return `${side === 'buy' ? 'Bought' : 'Sold'} ${shares} ${symbol} shares for ${money(shares * DEMO_QUOTES[symbol].price)}. ${side === 'sell' ? 'Proceeds are unsettled until the next business day (weekends excluded).' : 'Your portfolio has been updated.'}`
   }
   const content = (() => {
     if (page === 'dashboard') return <Dashboard setPage={setPage} apiConnected={apiConnected} account={account} selectTicker={selectTicker} watchlists={watchlists} />
     if (page === 'stock') return <StockDetail setPage={setPage} ticker={ticker} account={account} onTrade={trade} onAddToWatchlist={addToWatchlist} />
     if (page === 'portfolio') return <Portfolio account={account} />
-    if (page === 'watchlists') return <Watchlists watchlists={watchlists} setWatchlists={setWatchlists} selectTicker={selectTicker} />
+    if (page === 'watchlists') return <Watchlists watchlists={watchlists} setWatchlists={(next) => { void listCloud.apply(next) }} selectTicker={selectTicker} />
     if (page === 'chat') return <Chat userId={userId} />
-    return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) setAccount(initialAccount()) }} />
+    return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) void accountCloud.apply(initialAccount()) }} />
   })()
-  return <AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} onSignOut={onSignOut}>{content}</AppShell>
+  if (!ready) return <main className="login-page"><section className="login-card"><h1>Loading your saved Quantible account</h1><p>{storageError || 'Connecting to your private Supabase portfolio and watchlists…'}</p>{storageError && <button className="primary-button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry loading cloud data</button>}</section></main>
+  return <><div aria-live="polite" className="cloud-status">{storageError ? <><strong>Cloud save error:</strong> {storageError} <button type="button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry</button></> : saving ? 'Saving to Supabase…' : 'Portfolio & watchlists saved to Supabase'}</div><div aria-busy={saving} style={saving || !!storageError ? { pointerEvents: 'none', opacity: .8 } : undefined}><AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} onSignOut={onSignOut}>{content}</AppShell></div></>
 }
 
 export default function App() {
