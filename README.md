@@ -1,53 +1,52 @@
 # Quantible — Stock Trading Simulator
 
 ## Project Overview
-Quantible is a web-based stock trading simulator.
 
-The platform allows users to practice stock trading with virtual money, monitor portfolios, organize watchlists, and interact with other users.
+Quantible is a web-based stock trading simulator developed for a Software Engineering course at Marshall University. Users can practice stock trading with **virtual money**, manage portfolios and watchlists, and communicate in community chat rooms.
 
-**Note:** Quantible is an educational simulation. No real-money trades are executed.
+**Educational simulation only:** Quantible does not execute real-money trades. Stock prices and price alerts currently use simulated data; real-time market prices are on hold.
 
 ## Live Website
 
 **[Launch Quantible](https://quantibletrading.netlify.app)**
 
-Access the interactive website directly through the link above.
-
 ## Team Members
-- Sean
-- Aaron
-- Joey
-- James
-- Jordan
-- De'Jon
+
+Sean, Aaron, Joey, James, Jordan, and De'Jon
 
 ## Technologies Used
-- React
-- TypeScript
-- Vite
-- Tailwind CSS
-- Figma
-- GitHub
-- Netlify
+
+- React, TypeScript, Vite, and Tailwind CSS
+- Figma — initial interface design
+- GitHub — source control and team collaboration
+- Netlify — live website hosting
+- Supabase — authentication, chat, and cloud data storage
 
 ## Current Features
-- Dashboard and market overview
-- Stock details and trading interface
-- Portfolio and transaction history
-- Watchlists
-- Community chat interface
-- Login page
-- Settings and market data configuration
 
-*Some functionality currently uses simulated data and is not connected to a backend.*
+- **Virtual trading:** Buy and sell supported stocks using virtual funds, with checks for insufficient cash and insufficient shares.
+- **Portfolio and ledger:** View holdings, cash balances, and transaction history; filter transactions and export CSV files.
+- **Stock search:** Find supported stocks by ticker or company name and open their detail pages.
+- **Watchlists:** Create, rename, and delete watchlists; add and remove symbols; set, edit, and remove simulated price alerts.
+- **User authentication:** Register, confirm an email, sign in, sign out, and request a password reset through Supabase Auth.
+- **Community chat:** Create rooms, switch rooms, send messages, and view stored conversations with real-time updates between signed-in users.
+- **Supabase cloud storage:** Save each user's simulated portfolio, transactions, watchlists, and alerts so they can be accessed across browsers and devices.
+
+## Current Limitations
+
+- Market prices and price alerts are simulated; **live-price integration is on hold**.
+- Price alerts are evaluated against demo prices while the watchlist is being viewed, not monitored continuously in the background.
+- Unread chat notification counts have not been implemented.
+- Account synchronization depends on a successful connection to Supabase.
 
 ## Planned Improvements
-- Functional virtual buying and selling
-- Automatic portfolio updates
-- Persistent watchlists
-- Stock search and market data integration
-- User authentication
-- Functional community chat
-- Transaction history and cash settlement rules
-- Manage account function
-- Adding same symbol remove current symbol and replace it and fetch data for columns from Yahoo Finance
+
+- Accurate unread chat notifications and @mentions
+- Portfolio performance charts and trading statistics
+- Additional testing of trading settlement behavior, data synchronization, and security
+- Real-time market prices when the data-provider integration is ready
+- Additional account-management functionality
+
+## Project Status
+
+Eight major functional upgrades have been developed and published to the live website. The team is continuing to test and improve the application.
