@@ -160,7 +160,6 @@ function AppShell({
                 onClick={() => navigate(item)}
               >
                 {item[0].toUpperCase() + item.slice(1)}
-                {item === 'chat' && <span className="nav-badge">3</span>}
               </button>
             ))}
           </nav>
@@ -595,47 +594,133 @@ function Watchlists({ watchlists, setWatchlists, selectTicker }: { watchlists: W
   )
 }
 
-function Chat() {
+type ChatRoom = { id: string; name: string; created_at: string }
+type ChatMessage = { id: string; room_id: string; author_id: string; body: string; created_at: string }
+
+function Chat({ userId }: { userId: string }) {
+  const [rooms, setRooms] = useState<ChatRoom[]>([])
+  const [roomId, setRoomId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<ChatMessage[]>([])
   const [message, setMessage] = useState('')
-  const [messages, setMessages] = useState([
-    { user: 'Jordan', initials: 'JO', time: '10:34 AM', text: 'Anyone watching NVDA earnings today?' },
-    { user: 'Sarah', initials: 'SA', time: '10:36 AM', text: 'Volume is massive pre-market. Looks like a breakout setup.' },
-    { user: 'De’Jon', initials: 'DJ', time: '10:38 AM', text: 'Agreed. Bought 10 on the dip — keeping the stop tight.' },
-  ])
-  const showMentions = message.includes('@')
-  const send = (event: FormEvent) => {
+  const [roomName, setRoomName] = useState('')
+  const [search, setSearch] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [loadingRooms, setLoadingRooms] = useState(true)
+  const [loadingMessages, setLoadingMessages] = useState(false)
+  const [error, setError] = useState('')
+  const active = rooms.find(room => room.id === roomId)
+
+  useEffect(() => {
+    if (!supabase) return
+    let mounted = true
+    const client = supabase
+    const refreshRooms = async () => {
+      const { data, error: failure } = await client.from('chat_rooms').select('id,name,created_at').order('name', { ascending: true })
+      if (!mounted) return
+      setLoadingRooms(false)
+      if (failure) { setError(`Rooms unavailable: ${failure.message}. Run the supplied Supabase SQL setup.`); return }
+      const updated = (data ?? []) as ChatRoom[]
+      setRooms(updated)
+      setRoomId(previous => previous && updated.some(room => room.id === previous) ? previous : updated[0]?.id ?? null)
+    }
+    void refreshRooms()
+    const channel = client.channel('quantible-chat-rooms')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_rooms' }, () => { void refreshRooms() })
+      .subscribe()
+    return () => { mounted = false; void client.removeChannel(channel) }
+  }, [])
+
+  useEffect(() => {
+    if (!supabase || !roomId) { setMessages([]); return }
+    const client = supabase
+    let mounted = true
+    setLoadingMessages(true)
+    setMessages([])
+    const refreshMessages = async () => {
+      const { data, error: failure } = await client.from('chat_messages')
+        .select('id,room_id,author_id,body,created_at')
+        .eq('room_id', roomId).order('created_at', { ascending: false }).limit(150)
+      if (!mounted) return
+      setLoadingMessages(false)
+      if (failure) { setError(`Messages unavailable: ${failure.message}`); return }
+      setMessages(((data ?? []) as ChatMessage[]).reverse())
+    }
+    void refreshMessages()
+    const channel = client.channel(`quantible-chat-${roomId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages', filter: `room_id=eq.${roomId}` }, () => { void refreshMessages() })
+      .subscribe()
+    return () => { mounted = false; void client.removeChannel(channel) }
+  }, [roomId])
+
+  const createRoom = async (event: FormEvent) => {
     event.preventDefault()
-    if (!message.trim()) return
-    setMessages([...messages, { user: 'You', initials: 'YO', time: 'Now', text: message }])
-    setMessage('')
+    if (!supabase || busy) return
+    const name = roomName.trim().toLowerCase().replace(/^#+/, '').replace(/\s+/g, '-')
+    if (!/^[a-z0-9][a-z0-9-]{2,39}$/.test(name)) { setError('Room names must be 3–40 characters: letters, numbers and hyphens.'); return }
+    setBusy(true); setError('')
+    const { data, error: failure } = await supabase.from('chat_rooms').insert({ name, created_by: userId }).select('id,name,created_at').single()
+    setBusy(false)
+    if (failure) { setError(failure.code === '23505' ? 'That room already exists.' : failure.message); return }
+    if (data) {
+      setRooms(previous => [...previous.filter(room => room.id !== data.id), data as ChatRoom].sort((x,y) => x.name.localeCompare(y.name)))
+      setRoomId(data.id); setRoomName(''); setCreating(false)
+    }
   }
+
+  const send = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!supabase || !roomId || busy || !message.trim()) return
+    const text = message.trim()
+    if (text.length > 1000) { setError('Messages must be 1,000 characters or fewer.'); return }
+    setBusy(true); setError('')
+    const { data, error: failure } = await supabase.from('chat_messages')
+      .insert({ room_id: roomId, author_id: userId, body: text })
+      .select('id,room_id,author_id,body,created_at').single()
+    setBusy(false)
+    if (failure) { setError(`Could not send: ${failure.message}`); return }
+    setMessage('')
+    if (data) setMessages(previous => previous.some(item => item.id === data.id) ? previous : [...previous, data as ChatMessage])
+  }
+
   return (
     <div className="page chat-page">
-      <PageIntro eyebrow="Chat rooms / #stocks-general" title="Community trading floor" />
+      <PageIntro eyebrow={`Chat rooms / ${active ? `#${active.name}` : 'community'}`} title="Community trading floor" />
       <section className="chat-layout">
         <aside className="panel room-sidebar">
-          <input className="room-search" placeholder="Search messages" aria-label="Search messages" />
+          <input className="room-search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Find a room" aria-label="Find a room" />
           <span className="card-label">Room directory</span>
-          {['# stocks-general', '# tech-pennies', '# crypto-discussions', '# beginner-help'].map((room, index) => <button type="button" className={index === 0 ? 'active' : ''} key={room}>{room}<small>{index === 0 ? '24' : index === 1 ? '8' : ''}</small></button>)}
-          <button className="create-room" type="button">＋ Create room</button>
-          <span className="card-label online-heading">Online — 14</span>
-          {['Jordan (Admin)', 'Sarah', 'De’Jon', 'Aaron'].map((user) => <p className="online-user" key={user}><i />{user}</p>)}
+          {loadingRooms && <p className="chat-note">Loading rooms…</p>}
+          {rooms.filter(room => room.name.includes(search.trim().toLowerCase().replace(/^#/, ''))).map(room =>
+            <button type="button" className={room.id === roomId ? 'active' : ''} key={room.id} onClick={() => { setRoomId(room.id); setError('') }}># {room.name}</button>
+          )}
+          <button className="create-room" type="button" onClick={() => setCreating(value => !value)}>＋ Create room</button>
+          {creating && <form className="chat-create-form" onSubmit={createRoom}>
+            <label htmlFor="new-chat-room">Room name</label>
+            <input id="new-chat-room" value={roomName} onChange={event => setRoomName(event.target.value)} maxLength={40} placeholder="e.g. swing-trades" required />
+            <button type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create'}</button>
+          </form>}
+          <p className="chat-note">Shared rooms · Signed-in members</p>
         </aside>
         <div className="panel conversation">
-          <div className="conversation-head"><div><h2>#stocks-general</h2><span>24 members · 14 online</span></div><div className="button-pair"><button className="secondary-button" type="button">Follow</button><button className="secondary-button" type="button">Mute</button></div></div>
-          <div className="pinned"><strong>Pinned by Admin</strong><span>Delayed data automatically pauses practice trading.</span></div>
-          <div className="messages">
-            {messages.map((item, index) => (
-              <article className={item.user === 'You' ? 'own-message' : ''} key={`${item.user}-${index}`}>
-                <span className={`avatar avatar-${index % 3}`}>{item.initials}</span>
-                <div><p><strong>{item.user}</strong><time>{item.time}</time></p><span>{item.text}</span>{index === 1 && <blockquote><strong>De’Jon replied</strong>Agreed. Bought 10 on the dip.</blockquote>}<div className="message-actions"><button type="button">Agree {index === 1 ? '3' : ''}</button><button type="button">Reply</button><button type="button">React</button></div></div>
+          <div className="conversation-head"><div><h2>{active ? `#${active.name}` : 'Select a chat room'}</h2><span>Messages are shared with authenticated Quantible users</span></div></div>
+          {error && <div className="chat-error" role="alert">{error}</div>}
+          <div className="messages" aria-live="polite">
+            {loadingMessages && <p className="chat-empty">Loading conversation…</p>}
+            {!loadingMessages && roomId && messages.length === 0 && <p className="chat-empty">No messages yet. Start the conversation.</p>}
+            {!loadingMessages && !roomId && <p className="chat-empty">Create a room or choose one from the directory.</p>}
+            {messages.map((item, index) => {
+              const mine = item.author_id === userId
+              const author = mine ? 'You' : `Trader-${item.author_id.slice(0, 6)}`
+              return <article className={mine ? 'own-message' : ''} key={item.id}>
+                <span className={`avatar avatar-${index % 3}`}>{mine ? 'YO' : 'TR'}</span>
+                <div><p><strong>{author}</strong><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p><span className="chat-message-text">{item.body}</span></div>
               </article>
-            ))}
+            })}
           </div>
           <form className="composer" onSubmit={send}>
-            {showMentions && <div className="mention-popover"><button type="button" onClick={() => setMessage('@jordan ')}><span className="avatar">JO</span><span><strong>@jordan</strong><small>Jordan · online</small></span></button><button type="button" onClick={() => setMessage('@joey ')}><span className="avatar">JY</span><span><strong>@joey</strong><small>Joey · online</small></span></button></div>}
-            <textarea value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Message #stocks-general — type @ to mention" />
-            <div><span>Enter to send · Shift + Enter for new line</span><button className="primary-button compact" type="submit">Send message</button></div>
+            <textarea value={message} onChange={event => setMessage(event.target.value)} disabled={!roomId || busy} maxLength={1000} placeholder={active ? `Message #${active.name}` : 'Choose a room first'} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
+            <div><span>Enter to send · Shift + Enter for a new line · {message.length}/1000</span><button className="primary-button compact" type="submit" disabled={!roomId || busy || !message.trim()}>{busy ? 'Sending…' : 'Send message'}</button></div>
           </form>
         </div>
       </section>
@@ -781,7 +866,7 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
     if (page === 'stock') return <StockDetail setPage={setPage} ticker={ticker} account={account} onTrade={trade} onAddToWatchlist={addToWatchlist} />
     if (page === 'portfolio') return <Portfolio account={account} />
     if (page === 'watchlists') return <Watchlists watchlists={watchlists} setWatchlists={setWatchlists} selectTicker={selectTicker} />
-    if (page === 'chat') return <Chat />
+    if (page === 'chat') return <Chat userId={userId} />
     return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) setAccount(initialAccount()) }} />
   })()
   return <AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} onSignOut={onSignOut}>{content}</AppShell>
