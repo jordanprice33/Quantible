@@ -456,3 +456,15 @@ td.settlement { color: #52605a; font-size: 9px; text-transform: uppercase; }
 .account-email { color: #b6c4bd; font-size: 10px; max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .signout-button { border: 1px solid #35413d; border-radius: 4px; background: #1a2521; color: #e8f0eb; cursor: pointer; padding: 9px 12px; font-size: 10px; }
 @media (max-width: 750px) { .account-email { display: none; } }
+
+/* Supabase-backed community chat */
+.chat-create-form { display: grid; gap: 7px; padding: 8px; }
+.chat-create-form label, .chat-note { color: var(--muted); font-size: 10px; }
+.chat-create-form input { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 4px; font-size: 11px; }
+.chat-create-form button { justify-content: center; color: var(--green-dark); background: #eaf3ee; }
+.chat-error { margin: 12px 20px; padding: 10px; border: 1px solid #e9a5a5; border-radius: 4px; color: #8b1f1f; background: #fff2f2; font-size: 11px; overflow-wrap: anywhere; }
+.chat-empty { padding: 20px 0; color: var(--muted); font-size: 12px; }
+.chat-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-page .messages { min-height: 220px; max-height: 570px; overflow-y: auto; }
+.chat-page .composer button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 680px) { .room-sidebar .room-search, .room-sidebar .create-room, .room-sidebar .chat-note { display: block; } .room-sidebar { flex-wrap: wrap; gap: 4px; } .room-sidebar .chat-create-form { flex-basis: 100%; } .chat-page .messages { max-height: 450px; } }
