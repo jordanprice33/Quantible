@@ -160,7 +160,6 @@ function AppShell({
                 onClick={() => navigate(item)}
               >
                 {item[0].toUpperCase() + item.slice(1)}
-                {item === 'chat' && <span className="nav-badge">3</span>}
               </button>
             ))}
           </nav>
