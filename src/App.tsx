@@ -4,6 +4,8 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase, authConfigured } from './supabase'
 import { WatchlistState, addSymbol, alertKey, clearPriceAlert, createList, deleteList, loadWatchlists, removeSymbol, renameList, saveWatchlists, setPriceAlert } from './watchlists'
 import { Account, DEMO_QUOTES, initialAccount, loadAccount, money, saveAccount, settleDue, stockEquity, submitTrade, totalValue, unrealizedPnL } from './trading'
+import { liveChangeLabel, liveQuote, pricesAreLive, quoteSourceLabel, useLiveQuotes } from './liveQuotes'
+import { MarketDataSettings } from './MarketDataSettings'
 
 type Page = 'dashboard' | 'stock' | 'portfolio' | 'watchlists' | 'chat' | 'settings'
 
@@ -239,11 +241,11 @@ function Dashboard({ setPage, apiConnected, account, selectTicker, watchlists }:
   const [moverType, setMoverType] = useState('Gainers')
   return (
     <div className="page">
-      <PageIntro eyebrow="Dashboard / Overview" title="Market overview" action={<p className="as-of">Quotes <strong>simulated · fixed</strong></p>} />
+      <PageIntro eyebrow="Dashboard / Overview" title="Market overview" action={<p className="as-of">Quotes <strong>{quoteSourceLabel()}</strong></p>} />
       <section className="summary-grid" aria-label="Portfolio summary">
         <SummaryCard label="Total portfolio value" value={money(totalValue(account))} note="Virtual account value" variant="dark" />
         <SummaryCard label="Total cash" value={money(account.settledCash + account.unsettledCash)} note={`${money(account.settledCash)} settled · ${money(account.unsettledCash)} pending`} />
-        <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account))} note="Based on demo prices" variant="positive" />
+        <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account))} note={pricesAreLive() ? 'Based on live prices' : 'Based on demo prices'} variant="positive" />
         <SummaryCard label="Buying power" value={money(account.settledCash)} note="Settled cash available" />
       </section>
 
@@ -272,7 +274,7 @@ function Dashboard({ setPage, apiConnected, account, selectTicker, watchlists }:
               <span className="ticker-logo">{symbol[0]}</span>
               <span><strong>{symbol}</strong><small>{quote?.name ?? 'Watchlist symbol'}</small></span>
               <span className="sparkline">⌁</span>
-              <span><strong>{quote ? money(quote.price) : '—'}</strong><small>{quote ? 'Demo price' : 'No demo quote'}</small></span>
+              <span><strong>{quote ? money(quote.price) : '—'}</strong><small>{quote ? (liveQuote(symbol) ? 'Live price' : 'Demo price') : 'No demo quote'}</small></span>
             </button>
           })}
           {(watchlists.lists.find(list => list.id === watchlists.activeId)?.symbols.length ?? 0) === 0 && <p className="watch-empty">No symbols yet. Add one on the Watchlists page.</p>}
@@ -365,10 +367,10 @@ function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { 
         action={<button className="secondary-button" type="button" onClick={() => setNotice(onAddToWatchlist(ticker))}>＋ Add to watchlist</button>}
       />
       <div className="quote-strip">
-        <div className="quote-symbol"><span className="ticker-logo">{ticker[0]}</span><div><strong>{ticker}</strong><small>Demo quote · USD</small></div></div>
+        <div className="quote-symbol"><span className="ticker-logo">{ticker[0]}</span><div><strong>{ticker}</strong><small>{liveQuote(ticker) ? 'Live quote · USD' : 'Demo quote · USD'}</small></div></div>
         <strong className="quote-price">{money(quote.price)}</strong>
-        <span className="quote-change">Fixed demo price</span>
-        <span className="quote-status">Simulated · Not live market data</span>
+        <span className="quote-change">{liveChangeLabel(ticker)}</span>
+        <span className="quote-status">{liveQuote(ticker) ? 'Live · Finnhub · Virtual money only' : 'Simulated · Not live market data'}</span>
       </div>
       <section className="trade-layout">
         <div className="panel chart-panel">
@@ -378,7 +380,7 @@ function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { 
           </div>
           <PriceChart />
           <div className="key-stats">
-            <div><span>Demo fill price</span><strong>{money(quote.price)}</strong></div>
+            <div><span>{liveQuote(ticker) ? 'Fill price (live)' : 'Demo fill price'}</span><strong>{money(quote.price)}</strong></div>
             <div><span>Chart</span><strong>Illustrative only</strong></div>
           </div>
         </div>
@@ -402,7 +404,7 @@ function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { 
           <button className="primary-button execute" type="button" onClick={execute} disabled={executing}>
             {executing ? 'Saving order…' : `Confirm ${side} order`} <span>→</span>
           </button>
-          <p className="ticket-note">Fixed demo quotes · Virtual money only · No real trades</p>
+          <p className="ticket-note">{liveQuote(ticker) ? 'Live quotes' : 'Fixed demo quotes'} · Virtual money only · No real trades</p>
         </aside>
       </section>
       <section className="panel discussion">
@@ -472,7 +474,7 @@ function Portfolio({ account }: { account: Account }) {
         <SummaryCard label="Portfolio value" value={money(totalValue(account))} note="Virtual portfolio value" variant="dark" />
         <SummaryCard label="Cash balance" value={money(account.settledCash + account.unsettledCash)} note={`${money(account.settledCash)} settled · ${money(account.unsettledCash)} pending`} />
         <SummaryCard label="Stock equity" value={money(stockEquity(account))} note={`Across ${account.positions.length} positions`} />
-        <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account))} note="Based on demo prices" variant="positive" />
+        <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account))} note={pricesAreLive() ? 'Based on live prices' : 'Based on demo prices'} variant="positive" />
       </section>
       <section className="panel data-panel">
         <div className="panel-heading"><div><span className="card-label">Current positions</span><h2>Your holdings</h2></div><span className="subtle">Fixed demo quotes</span></div>
@@ -768,22 +770,10 @@ function Chat({ userId }: { userId: string }) {
 }
 
 function Settings({ apiConnected, setApiConnected, resetAccount }: { apiConnected: boolean; setApiConnected: (connected: boolean) => void; resetAccount: () => void }) {
-  const [provider, setProvider] = useState('Alpaca')
-  const [saved, setSaved] = useState(false)
   return (
     <div className="page settings-page">
       <PageIntro eyebrow="Account / Settings" title="Settings" />
-      {saved && <div className="success-banner"><span>✓</span><div><strong>Market data key verified</strong><p>Demo scanner enabled. Quotes remain fixed simulated prices.</p></div></div>}
-      <section className="panel settings-section">
-        <div className="settings-title"><span className="settings-index">01</span><div><h2>Demo market data controls</h2><p>This is a visual-only prototype. No actual API verification is implemented.</p></div><span className={apiConnected ? 'status-pill verified' : 'status-pill'}>{apiConnected ? 'Verified' : 'Not connected'}</span></div>
-        <div className="settings-form">
-          <label>Provider<select value={provider} onChange={(event) => setProvider(event.target.value)}><option>Alpaca</option><option>Massive</option><option>Finnhub</option><option>Webull</option></select></label>
-          <label>Key ID<input defaultValue="" placeholder="Enter key ID" /></label>
-          <label>Secret<input type="password" defaultValue="" placeholder="Enter secret" /></label>
-        </div>
-        {provider === 'Webull' && <label className="warning-check"><input type="checkbox" /> <span><strong>Demo safety notice</strong> No real brokerage account is connected. Do not enter real brokerage keys.</span></label>}
-        <div className="settings-actions"><p>{apiConnected ? 'Demo indicator only · Do not enter real credentials' : 'Do not enter real credentials in this prototype.'}</p><div className="button-pair">{apiConnected && <button className="danger-button" type="button" onClick={() => setApiConnected(false)}>Remove key</button>}<button className="primary-button compact" type="button" onClick={() => { setApiConnected(true); setSaved(true); window.setTimeout(() => setSaved(false), 4000) }}>{apiConnected ? 'Toggle demo key' : 'Enable demo scanner'}</button></div></div>
-      </section>
+      <MarketDataSettings apiConnected={apiConnected} setApiConnected={setApiConnected} />
       <section className="panel settings-row"><span className="settings-index">02</span><div><h2>Chart data</h2><p>TradingView’s free chart widget uses its own data. No provider key needed.</p></div><span className="status-pill verified">Always available</span></section>
       <section className="panel settings-row danger-row"><span className="settings-index">03</span><div><h2>Reset my account</h2><p>Start over with $100,000 virtual cash. This permanently clears your local demo transactions.</p></div><button className="danger-button" type="button" onClick={resetAccount}>Reset my account</button></section>
       <section className="panel settings-row"><span className="settings-index">04</span><div><h2>Help & feedback</h2><p>Send a support ticket to the Quantible admin team.</p></div><button className="secondary-button" type="button">Open a ticket →</button></section>
@@ -873,6 +863,7 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
   const [page, setPage] = useState<Page>('dashboard')
   const [ticker, setTicker] = useState('AAPL')
   const [apiConnected, setApiConnected] = useState(true)
+  useLiveQuotes() // Re-render the workspace whenever live prices refresh.
   const accountCloud = useCloudSnapshot<Account>('account', userId, loadAccount, saveAccount)
   const listCloud = useCloudSnapshot<WatchlistState>('watchlists', userId, loadWatchlists, saveWatchlists)
   const account = accountCloud.value
