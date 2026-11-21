@@ -2,6 +2,8 @@ import { FormEvent, useEffect, useState } from 'react'
 import { useCloudSnapshot } from './useCloudSnapshot'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, authConfigured } from './supabase'
+import { avatarFor, chatDisplayName } from './chatIdentity'
+import { ChatUsernameSettings } from './ChatUsernameSettings'
 import { WatchlistState, addSymbol, alertKey, clearPriceAlert, createList, deleteList, loadWatchlists, removeSymbol, renameList, saveWatchlists, setPriceAlert } from './watchlists'
 import { Account, DEMO_QUOTES, initialAccount, loadAccount, money, saveAccount, settleDue, stockEquity, submitTrade, totalValue, unrealizedPnL } from './trading'
 
@@ -634,7 +636,13 @@ function Watchlists({ watchlists, setWatchlists, selectTicker }: { watchlists: W
 }
 
 type ChatRoom = { id: string; name: string; created_at: string }
-type ChatMessage = { id: string; room_id: string; author_id: string; body: string; created_at: string }
+type ChatMessage = { id: string; room_id: string; author_id: string; author_alias?: string | null; body: string; created_at: string }
+const MESSAGE_COLUMNS = 'id,room_id,author_id,author_alias,body,created_at'
+const LEGACY_MESSAGE_COLUMNS = 'id,room_id,author_id,body,created_at'
+// Until SUPABASE_CHAT_ALIAS_SETUP.sql has been run, fall back to the old columns instead of breaking chat.
+let aliasColumnReady = true
+const missingAliasColumn = (failure: { code?: string; message?: string } | null) =>
+  !!failure && (failure.code === '42703' || failure.code === 'PGRST204') && /author_alias/.test(failure.message ?? '')
 
 function Chat({ userId }: { userId: string }) {
   const [rooms, setRooms] = useState<ChatRoom[]>([])
@@ -649,6 +657,16 @@ function Chat({ userId }: { userId: string }) {
   const [loadingMessages, setLoadingMessages] = useState(false)
   const [error, setError] = useState('')
   const active = rooms.find(room => room.id === roomId)
+  const [myName, setMyName] = useState('')
+
+  // This login's chat name: the chosen @username, or a random trader alias that changes at the next login.
+  useEffect(() => {
+    if (!supabase) return
+    let mounted = true
+    void supabase.auth.getSession().then(({ data }) => { if (mounted && data.session) setMyName(chatDisplayName(data.session.user)) })
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => { if (mounted && session) setMyName(chatDisplayName(session.user)) })
+    return () => { mounted = false; listener.subscription.unsubscribe() }
+  }, [])
 
   useEffect(() => {
     if (!supabase) return
@@ -677,13 +695,16 @@ function Chat({ userId }: { userId: string }) {
     setLoadingMessages(true)
     setMessages([])
     const refreshMessages = async () => {
-      const { data, error: failure } = await client.from('chat_messages')
-        .select('id,room_id,author_id,body,created_at')
+      const loadMessages = (columns: string) => client.from('chat_messages')
+        .select(columns)
         .eq('room_id', roomId).order('created_at', { ascending: false }).limit(150)
+      let result = await loadMessages(aliasColumnReady ? MESSAGE_COLUMNS : LEGACY_MESSAGE_COLUMNS)
+      if (missingAliasColumn(result.error)) { aliasColumnReady = false; result = await loadMessages(LEGACY_MESSAGE_COLUMNS) }
+      const { data, error: failure } = result
       if (!mounted) return
       setLoadingMessages(false)
       if (failure) { setError(`Messages unavailable: ${failure.message}`); return }
-      setMessages(((data ?? []) as ChatMessage[]).reverse())
+      setMessages(((data ?? []) as unknown as ChatMessage[]).reverse())
     }
     void refreshMessages()
     const channel = client.channel(`quantible-chat-${roomId}`)
@@ -713,13 +734,18 @@ function Chat({ userId }: { userId: string }) {
     const text = message.trim()
     if (text.length > 1000) { setError('Messages must be 1,000 characters or fewer.'); return }
     setBusy(true); setError('')
-    const { data, error: failure } = await supabase.from('chat_messages')
-      .insert({ room_id: roomId, author_id: userId, body: text })
-      .select('id,room_id,author_id,body,created_at').single()
+    const client = supabase
+    const row = { room_id: roomId, author_id: userId, body: text }
+    const insertMessage = (withAlias: boolean) => client.from('chat_messages')
+      .insert(withAlias ? { ...row, author_alias: myName || null } : row)
+      .select(withAlias ? MESSAGE_COLUMNS : LEGACY_MESSAGE_COLUMNS).single()
+    let result = await insertMessage(aliasColumnReady)
+    if (missingAliasColumn(result.error)) { aliasColumnReady = false; result = await insertMessage(false) }
+    const { data, error: failure } = result
     setBusy(false)
     if (failure) { setError(`Could not send: ${failure.message}`); return }
     setMessage('')
-    if (data) setMessages(previous => previous.some(item => item.id === data.id) ? previous : [...previous, data as ChatMessage])
+    if (data) setMessages(previous => previous.some(item => item.id === data.id) ? previous : [...previous, data as unknown as ChatMessage])
   }
 
   return (
@@ -742,18 +768,19 @@ function Chat({ userId }: { userId: string }) {
           <p className="chat-note">Shared rooms · Signed-in members</p>
         </aside>
         <div className="panel conversation">
-          <div className="conversation-head"><div><h2>{active ? `#${active.name}` : 'Select a chat room'}</h2><span>Messages are shared with authenticated Quantible users</span></div></div>
+          <div className="conversation-head"><div><h2>{active ? `#${active.name}` : 'Select a chat room'}</h2><span>Posting as <strong>{myName || '…'}</strong> · {myName.startsWith('@') ? 'change or remove your username in Settings' : 'new random alias every login · add a username in Settings'}</span></div></div>
           {error && <div className="chat-error" role="alert">{error}</div>}
           <div className="messages" aria-live="polite">
             {loadingMessages && <p className="chat-empty">Loading conversation…</p>}
             {!loadingMessages && roomId && messages.length === 0 && <p className="chat-empty">No messages yet. Start the conversation.</p>}
             {!loadingMessages && !roomId && <p className="chat-empty">Create a room or choose one from the directory.</p>}
-            {messages.map((item, index) => {
+            {messages.map(item => {
               const mine = item.author_id === userId
-              const author = mine ? 'You' : `Trader-${item.author_id.slice(0, 6)}`
+              const name = item.author_alias?.trim() || 'Anonymous trader'
+              const avatar = avatarFor(name)
               return <article className={mine ? 'own-message' : ''} key={item.id}>
-                <span className={`avatar avatar-${index % 3}`}>{mine ? 'YO' : 'TR'}</span>
-                <div><p><strong>{author}</strong><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p><span className="chat-message-text">{item.body}</span></div>
+                <span className={`avatar avatar-${avatar.tone}`} aria-hidden="true">{avatar.initials}</span>
+                <div><p><strong>{mine ? `${name} (you)` : name}</strong><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p><span className="chat-message-text">{item.body}</span></div>
               </article>
             })}
           </div>
@@ -787,6 +814,7 @@ function Settings({ apiConnected, setApiConnected, resetAccount }: { apiConnecte
       <section className="panel settings-row"><span className="settings-index">02</span><div><h2>Chart data</h2><p>TradingView’s free chart widget uses its own data. No provider key needed.</p></div><span className="status-pill verified">Always available</span></section>
       <section className="panel settings-row danger-row"><span className="settings-index">03</span><div><h2>Reset my account</h2><p>Start over with $100,000 virtual cash. This permanently clears your local demo transactions.</p></div><button className="danger-button" type="button" onClick={resetAccount}>Reset my account</button></section>
       <section className="panel settings-row"><span className="settings-index">04</span><div><h2>Help & feedback</h2><p>Send a support ticket to the Quantible admin team.</p></div><button className="secondary-button" type="button">Open a ticket →</button></section>
+      <ChatUsernameSettings index="05" />
     </div>
   )
 }
