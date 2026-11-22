@@ -534,3 +534,19 @@ td.settlement { color: #52605a; font-size: 9px; text-transform: uppercase; }
 .chat-composing-reply { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 11px; border-bottom: 1px solid #dbe5de; color: #45584e; font-size: 10px; }
 .chat-composing-reply span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-composing-reply button { border: 0; background: transparent; cursor: pointer; }
+
+/* Feature 13 · public profiles */
+.profile-form { display: grid; gap: 17px; max-width: 540px; margin: 20px 0 0; }
+.profile-form label { display: grid; gap: 7px; color: var(--muted); font-weight: 600; font-size: 12px; }
+.profile-form input, .profile-form textarea { width: 100%; border: 1px solid var(--line); border-radius: 5px; padding: 12px; font-size: 13px; color: var(--ink); background: #fff; }
+.profile-form-footer { display: flex; justify-content: space-between; align-items: center; gap: 15px; }
+.profile-form-footer span { color: var(--muted); font-size: 11px; }
+.profile-notice { margin: 0; color: var(--green-dark); font-size: 12px; }
+.chat-profile-link { display: inline; border: 0; padding: 0; color: inherit; background: transparent; font: inherit; font-weight: 700; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
+.chat-profile-link:hover, .chat-profile-link:focus-visible { text-decoration-color: currentColor; }
+.chat-profile-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px; background: rgb(7 20 15 / 55%); }
+.chat-profile-card { position: relative; width: min(400px, 100%); padding: 30px; border-radius: 12px; background: white; box-shadow: 0 20px 80px rgb(0 0 0 / 22%); }
+.chat-profile-card h2 { margin: 10px 0 4px; font-size: 22px; overflow-wrap: anywhere; }
+.chat-profile-card p { margin-top: 18px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
+.chat-profile-close { position: absolute; top: 13px; right: 13px; border: 0; background: transparent; color: var(--muted); }
+.profile-avatar { display: grid; place-items: center; width: 57px; height: 57px; border-radius: 50%; color: #fff; background: var(--green-dark); font-weight: 700; font-size: 20px; }
