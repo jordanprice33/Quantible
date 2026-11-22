@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { useCloudSnapshot } from './useCloudSnapshot'
+import { useChatUnread } from './useChatUnread'
 import { calculateTradingStats } from './tradingAnalytics'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, authConfigured } from './supabase'
@@ -48,6 +49,7 @@ function AppShell({
   onSelectTicker,
   onSignOut,
   userEmail,
+  unreadCount,
   children,
 }: {
   page: Page
@@ -57,6 +59,7 @@ function AppShell({
   onSelectTicker: (ticker: string) => void
   onSignOut: () => void
   userEmail: string
+  unreadCount: number
   children: React.ReactNode
 }) {
   const [cashOpen, setCashOpen] = useState(false)
@@ -162,7 +165,7 @@ function AppShell({
                 onClick={() => navigate(item)}
               >
                 {item[0].toUpperCase() + item.slice(1)}
-                
+                {item === 'chat' && unreadCount > 0 && <span className="nav-badge" aria-label={`${unreadCount} unread chat messages`}>{unreadCount > 99 ? '99+' : unreadCount}</span>}
               </button>
             ))}
           </nav>
@@ -709,12 +712,20 @@ function Watchlists({ watchlists, setWatchlists, selectTicker }: { watchlists: W
 }
 
 type ChatRoom = { id: string; name: string; created_at: string }
-type ChatMessage = { id: string; room_id: string; author_id: string; body: string; created_at: string }
+type ChatMessage = { id: string; room_id: string; author_id: string; body: string; created_at: string; reply_to: string | null; mention_ids: string[] }
+type ChatReaction = { message_id: string; user_id: string; emoji: string }
+const CHAT_REACTIONS = ['👍', '❤️', '😂', '🔥'] as const
+const displayChatAuthor = (id: string, myId: string) => id === myId ? 'You' : `Trader-${id.slice(0, 8)}`
 
-function Chat({ userId }: { userId: string }) {
+
+function Chat({ userId, unreadCounts, onRead, unreadError }: { userId: string; unreadCounts: Record<string, number>; onRead: (roomId: string) => Promise<void>; unreadError: string }) {
   const [rooms, setRooms] = useState<ChatRoom[]>([])
   const [roomId, setRoomId] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [reactions, setReactions] = useState<ChatReaction[]>([])
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
+  const [reactingTo, setReactingTo] = useState<string | null>(null)
+
   const [message, setMessage] = useState('')
   const [roomName, setRoomName] = useState('')
   const [search, setSearch] = useState('')
@@ -746,26 +757,50 @@ function Chat({ userId }: { userId: string }) {
   }, [])
 
   useEffect(() => {
-    if (!supabase || !roomId) { setMessages([]); return }
+    if (!supabase || !roomId) { setMessages([]); setReactions([]); return }
     const client = supabase
     let mounted = true
     setLoadingMessages(true)
     setMessages([])
+    setReactions([])
+    setReplyTo(null)
     const refreshMessages = async () => {
       const { data, error: failure } = await client.from('chat_messages')
-        .select('id,room_id,author_id,body,created_at')
+        .select('id,room_id,author_id,body,created_at,reply_to,mention_ids')
         .eq('room_id', roomId).order('created_at', { ascending: false }).limit(150)
       if (!mounted) return
       setLoadingMessages(false)
       if (failure) { setError(`Messages unavailable: ${failure.message}`); return }
       setMessages(((data ?? []) as ChatMessage[]).reverse())
+      if (document.visibilityState === 'visible') void onRead(roomId)
+    }
+    const refreshReactions = async () => {
+      // Filter through messages from this room to avoid showing reactions elsewhere.
+      const { data, error: failure } = await client.from('chat_reactions')
+        .select('message_id,user_id,emoji').eq('room_id', roomId).limit(1000)
+      if (!mounted) return
+      if (failure) { setError(`Reactions unavailable: ${failure.message}`); return }
+      setReactions((data ?? []) as ChatReaction[])
     }
     void refreshMessages()
+    void refreshReactions()
+    const reactionChannel = client.channel(`quantible-reactions-${roomId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_reactions', filter: `room_id=eq.${roomId}` }, () => { void refreshReactions() })
+      .subscribe()
     const channel = client.channel(`quantible-chat-${roomId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages', filter: `room_id=eq.${roomId}` }, () => { void refreshMessages() })
       .subscribe()
-    return () => { mounted = false; void client.removeChannel(channel) }
-  }, [roomId])
+    return () => { mounted = false; void client.removeChannel(channel); void client.removeChannel(reactionChannel) }
+  }, [roomId, onRead])
+
+  // Read status only advances while the current conversation is visible.
+  useEffect(() => {
+    if (!roomId) return
+    const markVisible = () => { if (document.visibilityState === 'visible') void onRead(roomId) }
+    window.addEventListener('focus', markVisible)
+    document.addEventListener('visibilitychange', markVisible)
+    return () => { window.removeEventListener('focus', markVisible); document.removeEventListener('visibilitychange', markVisible) }
+  }, [roomId, onRead])
 
   const createRoom = async (event: FormEvent) => {
     event.preventDefault()
@@ -788,15 +823,36 @@ function Chat({ userId }: { userId: string }) {
     const text = message.trim()
     if (text.length > 1000) { setError('Messages must be 1,000 characters or fewer.'); return }
     setBusy(true); setError('')
+    // Mention choices are limited to authors visible in this room (no user directory or email exposure).
+    const possibleAuthors = [...new Set(messages.map(item => item.author_id))].filter(id => id !== userId)
+    const mentionIds = possibleAuthors.filter(id => text.includes(`@Trader-${id.slice(0, 8)}`)).slice(0, 10)
     const { data, error: failure } = await supabase.from('chat_messages')
-      .insert({ room_id: roomId, author_id: userId, body: text })
-      .select('id,room_id,author_id,body,created_at').single()
+      .insert({ room_id: roomId, author_id: userId, body: text, reply_to: replyTo?.id ?? null, mention_ids: mentionIds })
+      .select('id,room_id,author_id,body,created_at,reply_to,mention_ids').single()
     setBusy(false)
     if (failure) { setError(`Could not send: ${failure.message}`); return }
     setMessage('')
+    setReplyTo(null)
     if (data) setMessages(previous => previous.some(item => item.id === data.id) ? previous : [...previous, data as ChatMessage])
   }
 
+  const toggleReaction = async (item: ChatMessage, emoji: string) => {
+    if (!supabase || reactingTo) return
+    setReactingTo(item.id); setError('')
+    const existing = reactions.some(reaction => reaction.message_id === item.id && reaction.user_id === userId && reaction.emoji === emoji)
+    const result = existing
+      ? await supabase.from('chat_reactions').delete().eq('message_id', item.id).eq('user_id', userId).eq('emoji', emoji)
+      : await supabase.from('chat_reactions').insert({ message_id: item.id, room_id: item.room_id, user_id: userId, emoji })
+    setReactingTo(null)
+    if (result.error) { setError(`Reaction unavailable: ${result.error.message}`); return }
+    setReactions(previous => existing
+      ? previous.filter(reaction => !(reaction.message_id === item.id && reaction.user_id === userId && reaction.emoji === emoji))
+      : [...previous, { message_id: item.id, user_id: userId, emoji }])
+  }
+  const insertMention = (authorId: string) => {
+    const mention = `@Trader-${authorId.slice(0, 8)}`
+    setMessage(previous => `${previous}${previous && !/\s$/.test(previous) ? ' ' : ''}${mention} `)
+  }
   return (
     <div className="page chat-page">
       <PageIntro eyebrow={`Chat rooms / ${active ? `#${active.name}` : 'community'}`} title="Community trading floor" />
@@ -805,8 +861,9 @@ function Chat({ userId }: { userId: string }) {
           <input className="room-search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Find a room" aria-label="Find a room" />
           <span className="card-label">Room directory</span>
           {loadingRooms && <p className="chat-note">Loading rooms…</p>}
+          {unreadError && <p className="chat-error" role="status">{unreadError}</p>}
           {rooms.filter(room => room.name.includes(search.trim().toLowerCase().replace(/^#/, ''))).map(room =>
-            <button type="button" className={room.id === roomId ? 'active' : ''} key={room.id} onClick={() => { setRoomId(room.id); setError('') }}># {room.name}</button>
+            <button type="button" className={room.id === roomId ? 'active' : ''} key={room.id} onClick={() => { setRoomId(room.id); setReplyTo(null); setError('') }}># {room.name}{(unreadCounts[room.id] ?? 0) > 0 && <span className="room-unread" aria-label={`${unreadCounts[room.id]} unread messages`}>{unreadCounts[room.id] > 99 ? '99+' : unreadCounts[room.id]}</span>}</button>
           )}
           <button className="create-room" type="button" onClick={() => setCreating(value => !value)}>＋ Create room</button>
           {creating && <form className="chat-create-form" onSubmit={createRoom}>
@@ -825,14 +882,30 @@ function Chat({ userId }: { userId: string }) {
             {!loadingMessages && !roomId && <p className="chat-empty">Create a room or choose one from the directory.</p>}
             {messages.map((item, index) => {
               const mine = item.author_id === userId
-              const author = mine ? 'You' : `Trader-${item.author_id.slice(0, 6)}`
+              const author = displayChatAuthor(item.author_id, userId)
+              const parent = item.reply_to ? messages.find(candidate => candidate.id === item.reply_to) : undefined
+              const itemReactions = reactions.filter(reaction => reaction.message_id === item.id)
               return <article className={mine ? 'own-message' : ''} key={item.id}>
                 <span className={`avatar avatar-${index % 3}`}>{mine ? 'YO' : 'TR'}</span>
-                <div><p><strong>{author}</strong><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p><span className="chat-message-text">{item.body}</span></div>
+                <div className="chat-message-content">
+                  <p><strong>{author}</strong><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p>
+                  {item.reply_to && <div className="chat-reply-preview"><strong>Reply to {parent ? displayChatAuthor(parent.author_id, userId) : 'earlier message'}</strong><span>{parent?.body ?? 'Message outside the loaded history'}</span></div>}
+                  <span className="chat-message-text">{item.body.split(/(@Trader-[a-f0-9]{8})/g).map((part, i) => part.startsWith('@Trader-') ? <strong className={item.mention_ids.includes(userId) ? 'chat-mention chat-mentioned-me' : 'chat-mention'} key={i}>{part}</strong> : part)}</span>
+                  <div className="chat-reactions">
+                    {CHAT_REACTIONS.map(emoji => {
+                      const count = itemReactions.filter(reaction => reaction.emoji === emoji).length
+                      const selected = itemReactions.some(reaction => reaction.emoji === emoji && reaction.user_id === userId)
+                      return <button key={emoji} type="button" className={selected ? 'selected' : ''} aria-label={`${emoji}: ${count} reactions; click to toggle`} disabled={!!reactingTo} onClick={() => void toggleReaction(item, emoji)}>{emoji}{count > 0 ? ` ${count}` : ''}</button>
+                    })}
+                    <button type="button" onClick={() => { setReplyTo(item); setError('') }}>↩ Reply</button>
+                    {!mine && <button type="button" onClick={() => insertMention(item.author_id)}>@ Mention</button>}
+                  </div>
+                </div>
               </article>
             })}
           </div>
           <form className="composer" onSubmit={send}>
+            {replyTo && <div className="chat-composing-reply"><span>Replying to {displayChatAuthor(replyTo.author_id, userId)}: {replyTo.body.slice(0, 85)}</span><button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply">✕</button></div>}
             <textarea value={message} onChange={event => setMessage(event.target.value)} disabled={!roomId || busy} maxLength={1000} placeholder={active ? `Message #${active.name}` : 'Choose a room first'} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
             <div><span>Enter to send · Shift + Enter for a new line · {message.length}/1000</span><button className="primary-button compact" type="submit" disabled={!roomId || busy || !message.trim()}>{busy ? 'Sending…' : 'Send message'}</button></div>
           </form>
@@ -955,6 +1028,7 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
   const ready = accountCloud.ready && listCloud.ready
   const saving = accountCloud.saving || listCloud.saving
   const storageError = accountCloud.error || listCloud.error
+  const chatUnread = useChatUnread(userId)
 
   // Settle due demo proceeds when the window gains focus.
   useEffect(() => {
@@ -988,11 +1062,11 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
     if (page === 'stock') return <StockDetail setPage={setPage} ticker={ticker} account={account} onTrade={trade} onAddToWatchlist={addToWatchlist} />
     if (page === 'portfolio') return <Portfolio account={account} />
     if (page === 'watchlists') return <Watchlists watchlists={watchlists} setWatchlists={(next) => { void listCloud.apply(next) }} selectTicker={selectTicker} />
-    if (page === 'chat') return <Chat userId={userId} />
+    if (page === 'chat') return <Chat userId={userId} unreadCounts={chatUnread.counts} onRead={chatUnread.markRead} unreadError={chatUnread.error} />
     return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) void accountCloud.apply(withPerformanceEvent(account, initialAccount(), 'reset')) }} />
   })()
   if (!ready) return <main className="login-page"><section className="login-card"><h1>Loading your saved Quantible account</h1><p>{storageError || 'Connecting to your private Supabase portfolio and watchlists…'}</p>{storageError && <button className="primary-button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry loading cloud data</button>}</section></main>
-  return <><div aria-live="polite" className="cloud-status">{storageError ? <><strong>Cloud save error:</strong> {storageError} <button type="button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry</button></> : saving ? 'Saving to Supabase…' : 'Portfolio & watchlists saved to Supabase'}</div><div aria-busy={saving} style={saving || !!storageError ? { pointerEvents: 'none', opacity: .8 } : undefined}><AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} onSignOut={onSignOut}>{content}</AppShell></div></>
+  return <><div aria-live="polite" className="cloud-status">{storageError ? <><strong>Cloud save error:</strong> {storageError} <button type="button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry</button></> : saving ? 'Saving to Supabase…' : 'Portfolio & watchlists saved to Supabase'}</div><div aria-busy={saving} style={saving || !!storageError ? { pointerEvents: 'none', opacity: .8 } : undefined}><AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} unreadCount={chatUnread.total} onSignOut={onSignOut}>{content}</AppShell></div></>
 }
 
 export default function App() {
