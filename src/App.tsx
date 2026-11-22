@@ -8,6 +8,10 @@ import { WatchlistState, addSymbol, alertKey, clearPriceAlert, createList, delet
 import { Account, DEMO_QUOTES, initialAccount, loadAccount, money, saveAccount, settleDue, stockEquity, submitTrade, totalValue, unrealizedPnL, withPerformanceEvent } from './trading'
 
 type Page = 'dashboard' | 'stock' | 'portfolio' | 'watchlists' | 'chat' | 'settings'
+type PublicProfile = { id: string; display_name: string; bio: string; updated_at: string }
+type ProfileMap = Record<string, PublicProfile>
+const fallbackName = (id: string) => `Trader-${id.slice(0, 8)}`
+const profileName = (id: string, profiles: ProfileMap, ownId: string) => profiles[id]?.display_name || (id === ownId ? 'You' : fallbackName(id))
 
 const movers = [
   { ticker: 'NVDA', name: 'NVIDIA Corp.', price: 875.2, change: 6.42, volume: '45.2M' },
@@ -49,6 +53,7 @@ function AppShell({
   onSelectTicker,
   onSignOut,
   userEmail,
+  displayName,
   unreadCount,
   children,
 }: {
@@ -59,6 +64,7 @@ function AppShell({
   onSelectTicker: (ticker: string) => void
   onSignOut: () => void
   userEmail: string
+  displayName: string
   unreadCount: number
   children: React.ReactNode
 }) {
@@ -189,7 +195,7 @@ function AppShell({
                 </div>
               )}
             </div>
-            <span className="account-email" title={userEmail}>{userEmail}</span>
+            <span className="account-email" title={userEmail}>{displayName}</span>
             <button className="signout-button" type="button" onClick={onSignOut}>Log out</button>
             <button className="settings-button" type="button" onClick={() => navigate('settings')} aria-label="Open settings">
               <span className="gear-icon" aria-hidden="true" />
@@ -715,15 +721,16 @@ type ChatRoom = { id: string; name: string; created_at: string }
 type ChatMessage = { id: string; room_id: string; author_id: string; body: string; created_at: string; reply_to: string | null; mention_ids: string[] }
 type ChatReaction = { message_id: string; user_id: string; emoji: string }
 const CHAT_REACTIONS = ['👍', '❤️', '😂', '🔥'] as const
-const displayChatAuthor = (id: string, myId: string) => id === myId ? 'You' : `Trader-${id.slice(0, 8)}`
+const displayChatAuthor = (id: string, myId: string, profiles: ProfileMap) => profileName(id, profiles, myId)
 
 
-function Chat({ userId, unreadCounts, onRead, unreadError }: { userId: string; unreadCounts: Record<string, number>; onRead: (roomId: string) => Promise<void>; unreadError: string }) {
+function Chat({ userId, unreadCounts, onRead, unreadError, profiles }: { userId: string; unreadCounts: Record<string, number>; onRead: (roomId: string) => Promise<void>; unreadError: string; profiles: ProfileMap }) {
   const [rooms, setRooms] = useState<ChatRoom[]>([])
   const [roomId, setRoomId] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [reactions, setReactions] = useState<ChatReaction[]>([])
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
+  const [viewProfile, setViewProfile] = useState<string | null>(null)
   const [reactingTo, setReactingTo] = useState<string | null>(null)
 
   const [message, setMessage] = useState('')
@@ -856,6 +863,16 @@ function Chat({ userId, unreadCounts, onRead, unreadError }: { userId: string; u
   return (
     <div className="page chat-page">
       <PageIntro eyebrow={`Chat rooms / ${active ? `#${active.name}` : 'community'}`} title="Community trading floor" />
+      {viewProfile && <div className="chat-profile-overlay" role="presentation" onClick={() => setViewProfile(null)}>
+        <section className="chat-profile-card" role="dialog" aria-modal="true" aria-label="Trader profile" onClick={(event) => event.stopPropagation()}>
+          <button className="chat-profile-close" type="button" onClick={() => setViewProfile(null)} aria-label="Close profile">✕</button>
+          <div className="profile-avatar">{profileName(viewProfile, profiles, userId).slice(0, 2).toUpperCase()}</div>
+          <h2>{profileName(viewProfile, profiles, userId)}</h2>
+          <span className="card-label">Quantible member · {fallbackName(viewProfile)}</span>
+          <p>{profiles[viewProfile]?.bio || 'This trader has not added a bio yet.'}</p>
+          {viewProfile === userId && <p className="chat-note">Edit your profile from Settings.</p>}
+        </section>
+      </div>}
       <section className="chat-layout">
         <aside className="panel room-sidebar">
           <input className="room-search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Find a room" aria-label="Find a room" />
@@ -882,14 +899,14 @@ function Chat({ userId, unreadCounts, onRead, unreadError }: { userId: string; u
             {!loadingMessages && !roomId && <p className="chat-empty">Create a room or choose one from the directory.</p>}
             {messages.map((item, index) => {
               const mine = item.author_id === userId
-              const author = displayChatAuthor(item.author_id, userId)
+              const author = displayChatAuthor(item.author_id, userId, profiles)
               const parent = item.reply_to ? messages.find(candidate => candidate.id === item.reply_to) : undefined
               const itemReactions = reactions.filter(reaction => reaction.message_id === item.id)
               return <article className={mine ? 'own-message' : ''} key={item.id}>
                 <span className={`avatar avatar-${index % 3}`}>{mine ? 'YO' : 'TR'}</span>
                 <div className="chat-message-content">
-                  <p><strong>{author}</strong><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p>
-                  {item.reply_to && <div className="chat-reply-preview"><strong>Reply to {parent ? displayChatAuthor(parent.author_id, userId) : 'earlier message'}</strong><span>{parent?.body ?? 'Message outside the loaded history'}</span></div>}
+                  <p><button className="chat-profile-link" type="button" onClick={() => setViewProfile(item.author_id)} title="View user profile">{author}</button><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p>
+                  {item.reply_to && <div className="chat-reply-preview"><strong>Reply to {parent ? displayChatAuthor(parent.author_id, userId, profiles) : 'earlier message'}</strong><span>{parent?.body ?? 'Message outside the loaded history'}</span></div>}
                   <span className="chat-message-text">{item.body.split(/(@Trader-[a-f0-9]{8})/g).map((part, i) => part.startsWith('@Trader-') ? <strong className={item.mention_ids.includes(userId) ? 'chat-mention chat-mentioned-me' : 'chat-mention'} key={i}>{part}</strong> : part)}</span>
                   <div className="chat-reactions">
                     {CHAT_REACTIONS.map(emoji => {
@@ -905,7 +922,7 @@ function Chat({ userId, unreadCounts, onRead, unreadError }: { userId: string; u
             })}
           </div>
           <form className="composer" onSubmit={send}>
-            {replyTo && <div className="chat-composing-reply"><span>Replying to {displayChatAuthor(replyTo.author_id, userId)}: {replyTo.body.slice(0, 85)}</span><button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply">✕</button></div>}
+            {replyTo && <div className="chat-composing-reply"><span>Replying to {displayChatAuthor(replyTo.author_id, userId, profiles)}: {replyTo.body.slice(0, 85)}</span><button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply">✕</button></div>}
             <textarea value={message} onChange={event => setMessage(event.target.value)} disabled={!roomId || busy} maxLength={1000} placeholder={active ? `Message #${active.name}` : 'Choose a room first'} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
             <div><span>Enter to send · Shift + Enter for a new line · {message.length}/1000</span><button className="primary-button compact" type="submit" disabled={!roomId || busy || !message.trim()}>{busy ? 'Sending…' : 'Send message'}</button></div>
           </form>
@@ -915,15 +932,43 @@ function Chat({ userId, unreadCounts, onRead, unreadError }: { userId: string; u
   )
 }
 
-function Settings({ apiConnected, setApiConnected, resetAccount }: { apiConnected: boolean; setApiConnected: (connected: boolean) => void; resetAccount: () => void }) {
+function Settings({ apiConnected, setApiConnected, resetAccount, userId, profiles, onProfileSaved }: { apiConnected: boolean; setApiConnected: (connected: boolean) => void; resetAccount: () => void; userId: string; profiles: ProfileMap; onProfileSaved: (profile: PublicProfile) => void }) {
   const [provider, setProvider] = useState('Alpaca')
   const [saved, setSaved] = useState(false)
+  const [displayName, setDisplayName] = useState('')
+  const [bio, setBio] = useState('')
+  const [profileSaving, setProfileSaving] = useState(false)
+  const [profileNotice, setProfileNotice] = useState('')
+  useEffect(() => { setDisplayName(profiles[userId]?.display_name ?? ''); setBio(profiles[userId]?.bio ?? '') }, [userId, profiles[userId]?.display_name, profiles[userId]?.bio])
+  const saveProfile = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!supabase || profileSaving) return
+    const name = displayName.trim().replace(/\s+/g, ' ')
+    const description = bio.trim()
+    if (name.length < 3 || name.length > 24 || !/^[\p{L}\p{N} _.-]+$/u.test(name)) { setProfileNotice('Display name must be 3–24 letters, numbers, spaces, dots, underscores, or hyphens.'); return }
+    if (description.length > 160) { setProfileNotice('Bio must be 160 characters or less.'); return }
+    setProfileSaving(true); setProfileNotice('')
+    const { data, error } = await supabase.from('quantible_profiles').upsert({ id: userId, display_name: name, bio: description }, { onConflict: 'id' }).select('id,display_name,bio,updated_at').single()
+    setProfileSaving(false)
+    if (error) { setProfileNotice(`Could not save profile: ${error.message}. Check Feature 13 SQL setup.`); return }
+    if (data) onProfileSaved(data as PublicProfile)
+    setProfileNotice('Profile saved! Your display name will appear in chat.')
+  }
   return (
     <div className="page settings-page">
       <PageIntro eyebrow="Account / Settings" title="Settings" />
       {saved && <div className="success-banner"><span>✓</span><div><strong>Market data key verified</strong><p>Demo scanner enabled. Quotes remain fixed simulated prices.</p></div></div>}
+      <section className="panel settings-section profile-editor">
+        <div className="settings-title"><span className="settings-index">01</span><div><h2>Public trader profile</h2><p>Other signed-in members can see your display name and bio when they click your name in chat. Your email remains private.</p></div></div>
+        <form onSubmit={saveProfile} className="profile-form">
+          <label>Display name <input value={displayName} onChange={event => setDisplayName(event.target.value)} maxLength={24} minLength={3} placeholder="e.g. MarketJordan" required /></label>
+          <label>Bio <textarea value={bio} onChange={event => setBio(event.target.value)} maxLength={160} rows={3} placeholder="Tell other traders about yourself (optional)" /></label>
+          <div className="profile-form-footer"><span>{bio.length}/160 characters</span><button className="primary-button compact" type="submit" disabled={profileSaving}>{profileSaving ? 'Saving…' : 'Save profile'}</button></div>
+          {profileNotice && <p role="status" className="profile-notice">{profileNotice}</p>}
+        </form>
+      </section>
       <section className="panel settings-section">
-        <div className="settings-title"><span className="settings-index">01</span><div><h2>Demo market data controls</h2><p>This is a visual-only prototype. No actual API verification is implemented.</p></div><span className={apiConnected ? 'status-pill verified' : 'status-pill'}>{apiConnected ? 'Verified' : 'Not connected'}</span></div>
+        <div className="settings-title"><span className="settings-index">02</span><div><h2>Demo market data controls</h2><p>This is a visual-only prototype. No actual API verification is implemented.</p></div><span className={apiConnected ? 'status-pill verified' : 'status-pill'}>{apiConnected ? 'Verified' : 'Not connected'}</span></div>
         <div className="settings-form">
           <label>Provider<select value={provider} onChange={(event) => setProvider(event.target.value)}><option>Alpaca</option><option>Massive</option><option>Finnhub</option><option>Webull</option></select></label>
           <label>Key ID<input defaultValue="" placeholder="Enter key ID" /></label>
@@ -932,9 +977,9 @@ function Settings({ apiConnected, setApiConnected, resetAccount }: { apiConnecte
         {provider === 'Webull' && <label className="warning-check"><input type="checkbox" /> <span><strong>Demo safety notice</strong> No real brokerage account is connected. Do not enter real brokerage keys.</span></label>}
         <div className="settings-actions"><p>{apiConnected ? 'Demo indicator only · Do not enter real credentials' : 'Do not enter real credentials in this prototype.'}</p><div className="button-pair">{apiConnected && <button className="danger-button" type="button" onClick={() => setApiConnected(false)}>Remove key</button>}<button className="primary-button compact" type="button" onClick={() => { setApiConnected(true); setSaved(true); window.setTimeout(() => setSaved(false), 4000) }}>{apiConnected ? 'Toggle demo key' : 'Enable demo scanner'}</button></div></div>
       </section>
-      <section className="panel settings-row"><span className="settings-index">02</span><div><h2>Chart data</h2><p>TradingView’s free chart widget uses its own data. No provider key needed.</p></div><span className="status-pill verified">Always available</span></section>
-      <section className="panel settings-row danger-row"><span className="settings-index">03</span><div><h2>Reset my account</h2><p>Start over with $100,000 virtual cash. This permanently clears your local demo transactions.</p></div><button className="danger-button" type="button" onClick={resetAccount}>Reset my account</button></section>
-      <section className="panel settings-row"><span className="settings-index">04</span><div><h2>Help & feedback</h2><p>Send a support ticket to the Quantible admin team.</p></div><button className="secondary-button" type="button">Open a ticket →</button></section>
+      <section className="panel settings-row"><span className="settings-index">03</span><div><h2>Chart data</h2><p>TradingView’s free chart widget uses its own data. No provider key needed.</p></div><span className="status-pill verified">Always available</span></section>
+      <section className="panel settings-row danger-row"><span className="settings-index">04</span><div><h2>Reset my account</h2><p>Start over with $100,000 virtual cash. This permanently clears your local demo transactions.</p></div><button className="danger-button" type="button" onClick={resetAccount}>Reset my account</button></section>
+      <section className="panel settings-row"><span className="settings-index">05</span><div><h2>Help & feedback</h2><p>Send a support ticket to the Quantible admin team.</p></div><button className="secondary-button" type="button">Open a ticket →</button></section>
     </div>
   )
 }
@@ -1029,6 +1074,27 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
   const saving = accountCloud.saving || listCloud.saving
   const storageError = accountCloud.error || listCloud.error
   const chatUnread = useChatUnread(userId)
+  const [profiles, setProfiles] = useState<ProfileMap>({})
+  const [profileError, setProfileError] = useState('')
+  useEffect(() => {
+    if (!supabase) return
+    const client = supabase
+    let active = true
+    const refreshProfiles = async () => {
+      const { data, error } = await client.from('quantible_profiles').select('id,display_name,bio,updated_at').limit(500)
+      if (!active) return
+      if (error) { setProfileError('Profiles unavailable. Run the Feature 13 Supabase SQL setup.'); return }
+      setProfileError('')
+      setProfiles(Object.fromEntries(((data ?? []) as PublicProfile[]).map(profile => [profile.id, profile])))
+    }
+    void refreshProfiles()
+    const channel = client.channel('quantible-public-profiles')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quantible_profiles' }, () => { void refreshProfiles() })
+      .subscribe()
+    // Backstop when Realtime is unavailable.
+    const timer = window.setInterval(() => { void refreshProfiles() }, 60000)
+    return () => { active = false; window.clearInterval(timer); void client.removeChannel(channel) }
+  }, [userId])
 
   // Settle due demo proceeds when the window gains focus.
   useEffect(() => {
@@ -1062,11 +1128,11 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
     if (page === 'stock') return <StockDetail setPage={setPage} ticker={ticker} account={account} onTrade={trade} onAddToWatchlist={addToWatchlist} />
     if (page === 'portfolio') return <Portfolio account={account} />
     if (page === 'watchlists') return <Watchlists watchlists={watchlists} setWatchlists={(next) => { void listCloud.apply(next) }} selectTicker={selectTicker} />
-    if (page === 'chat') return <Chat userId={userId} unreadCounts={chatUnread.counts} onRead={chatUnread.markRead} unreadError={chatUnread.error} />
-    return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) void accountCloud.apply(withPerformanceEvent(account, initialAccount(), 'reset')) }} />
+    if (page === 'chat') return <Chat userId={userId} unreadCounts={chatUnread.counts} onRead={chatUnread.markRead} unreadError={chatUnread.error} profiles={profiles} />
+    return <Settings userId={userId} profiles={profiles} onProfileSaved={(profile) => setProfiles(previous => ({ ...previous, [profile.id]: profile }))} apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) void accountCloud.apply(withPerformanceEvent(account, initialAccount(), 'reset')) }} />
   })()
   if (!ready) return <main className="login-page"><section className="login-card"><h1>Loading your saved Quantible account</h1><p>{storageError || 'Connecting to your private Supabase portfolio and watchlists…'}</p>{storageError && <button className="primary-button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry loading cloud data</button>}</section></main>
-  return <><div aria-live="polite" className="cloud-status">{storageError ? <><strong>Cloud save error:</strong> {storageError} <button type="button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry</button></> : saving ? 'Saving to Supabase…' : 'Portfolio & watchlists saved to Supabase'}</div><div aria-busy={saving} style={saving || !!storageError ? { pointerEvents: 'none', opacity: .8 } : undefined}><AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} unreadCount={chatUnread.total} onSignOut={onSignOut}>{content}</AppShell></div></>
+  return <><div aria-live="polite" className="cloud-status">{profileError ? `${profileError} · ` : ''}{storageError ? <><strong>Cloud save error:</strong> {storageError} <button type="button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry</button></> : saving ? 'Saving to Supabase…' : 'Portfolio & watchlists saved to Supabase'}</div><div aria-busy={saving} style={saving || !!storageError ? { pointerEvents: 'none', opacity: .8 } : undefined}><AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} displayName={profileName(userId, profiles, userId)} unreadCount={chatUnread.total} onSignOut={onSignOut}>{content}</AppShell></div></>
 }
 
 export default function App() {
