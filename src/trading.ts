@@ -20,14 +20,22 @@ export type Transaction = {
   settlementDate: string
   settled?: boolean
 }
+export type PerformancePoint = {
+  timestamp: string
+  value: number
+  cash: number
+  stockEquity: number
+  event: 'baseline' | 'buy' | 'sell' | 'reset'
+}
 export type Account = {
+  performanceHistory?: PerformancePoint[]
   settledCash: number
   unsettledCash: number
   positions: Position[]
   transactions: Transaction[]
 }
 const STORAGE_KEY = 'quantible-demo-trading-v1'
-export const initialAccount = (): Account => ({ settledCash: 100000, unsettledCash: 0, positions: [], transactions: [] })
+export const initialAccount = (): Account => ({ settledCash: 100000, unsettledCash: 0, positions: [], transactions: [], performanceHistory: [] })
 export const money = (value: number) => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 export const roundCents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
 export const stockEquity = (account: Account) => roundCents(account.positions.reduce((sum, p) => sum + p.shares * (DEMO_QUOTES[p.ticker]?.price ?? 0), 0))
@@ -56,6 +64,22 @@ export function settleDue(account: Account, now = new Date()): Account {
     unsettledCash: Math.max(0, roundCents(account.unsettledCash - amount)),
     transactions: account.transactions.map(t => pending.some(p => p.id === t.id) ? { ...t, settled: true } : t),
   }
+}
+/** Record only observed simulator account values. Prior history cannot be reconstructed from trades.
+ * With fixed demo quotes, trading normally transfers value between cash and shares, so a flat
+ * performance curve is expected (the app must not manufacture market movements).
+ */
+export function withPerformanceEvent(before: Account, after: Account, event: 'buy' | 'sell' | 'reset', now = new Date()): Account {
+  const safe = Array.isArray(before.performanceHistory) ? before.performanceHistory : []
+  const point = (account: Account, timestamp: string, kind: PerformancePoint['event']): PerformancePoint => ({
+    timestamp, value: totalValue(account), cash: roundCents(account.settledCash + account.unsettledCash),
+    stockEquity: stockEquity(account), event: kind,
+  })
+  // Start a new history on account reset; do not plot reset as a trading loss or gain.
+  if (event === 'reset') return { ...after, performanceHistory: [point(after, now.toISOString(), 'reset')] }
+  const existing = safe.filter(item => Number.isFinite(item.value) && !Number.isNaN(Date.parse(item.timestamp)))
+  const beforePoint = existing.length === 0 ? [point(before, new Date(now.getTime() - 1).toISOString(), 'baseline')] : []
+  return { ...after, performanceHistory: [...existing, ...beforePoint, point(after, now.toISOString(), event)].slice(-400) }
 }
 export function loadAccount(userId: string): Account {
   try {

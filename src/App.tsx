@@ -3,7 +3,7 @@ import { useCloudSnapshot } from './useCloudSnapshot'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, authConfigured } from './supabase'
 import { WatchlistState, addSymbol, alertKey, clearPriceAlert, createList, deleteList, loadWatchlists, removeSymbol, renameList, saveWatchlists, setPriceAlert } from './watchlists'
-import { Account, DEMO_QUOTES, initialAccount, loadAccount, money, saveAccount, settleDue, stockEquity, submitTrade, totalValue, unrealizedPnL } from './trading'
+import { Account, DEMO_QUOTES, initialAccount, loadAccount, money, saveAccount, settleDue, stockEquity, submitTrade, totalValue, unrealizedPnL, withPerformanceEvent } from './trading'
 
 type Page = 'dashboard' | 'stock' | 'portfolio' | 'watchlists' | 'chat' | 'settings'
 
@@ -414,6 +414,45 @@ function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { 
   )
 }
 
+function PortfolioPerformance({ account }: { account: Account }) {
+  const [range, setRange] = useState<'all' | '7d' | '30d'>('all')
+  const history = (account.performanceHistory ?? []).filter(p => Number.isFinite(p.value) && !Number.isNaN(Date.parse(p.timestamp)))
+  const cutoff = range === '7d' ? Date.now() - 7 * 86400000 : range === '30d' ? Date.now() - 30 * 86400000 : 0
+  const points = range === 'all' ? history : history.filter(p => Date.parse(p.timestamp) >= cutoff)
+  const first = points[0]
+  const last = points[points.length - 1]
+  const change = first && last ? last.value - first.value : 0
+  const percent = first && first.value ? change / first.value * 100 : 0
+  const values = points.map(p => p.value)
+  const min = values.length ? Math.min(...values) : 0
+  const max = values.length ? Math.max(...values) : 1
+  const width = 760, height = 215, margin = 16
+  const span = Math.max(max - min, max * 0.001, 1)
+  const x = (i: number) => margin + (points.length === 1 ? (width - margin * 2) / 2 : i / (points.length - 1) * (width - margin * 2))
+  const y = (v: number) => height - margin - ((v - min + span * .10) / (span * 1.2)) * (height - margin * 2)
+  const line = points.map((point, i) => `${x(i)},${y(point.value)}`).join(' ')
+  const displayTime = (timestamp: string) => new Date(timestamp).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
+  return <section className="panel performance-panel" aria-label="Historical portfolio performance">
+    <div className="panel-heading performance-heading">
+      <div><span className="card-label">Portfolio analytics · Recorded snapshots</span><h2>Portfolio performance</h2></div>
+      <div className="performance-ranges" aria-label="Performance date range">{(['all', '7d', '30d'] as const).map(option => <button key={option} type="button" className={range === option ? 'selected' : ''} aria-pressed={range === option} onClick={() => setRange(option)}>{option === 'all' ? 'All' : option === '7d' ? '7 days' : '30 days'}</button>)}</div>
+    </div>
+    {points.length === 0 ? <p className="performance-empty">No recorded snapshots for this range. Make a simulated trade to start tracking your account's value. Existing trades cannot be reconstructed into historical prices.</p> : <>
+      <div className="performance-metrics"><div><span className="card-label">Latest recorded value</span><strong>{money(last.value)}</strong></div><div><span className="card-label">Change across selected snapshots</span><strong className={change >= 0 ? 'positive' : 'negative'}>{change >= 0 ? '+' : '−'}{money(Math.abs(change))} ({percent >= 0 ? '+' : ''}{percent.toFixed(2)}%)</strong></div></div>
+      <div className="performance-chart-wrap">
+        <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Recorded portfolio value from ${money(first.value)} to ${money(last.value)} across ${points.length} snapshots`} preserveAspectRatio="none">
+          {[0.2, 0.5, 0.8].map(v => <line key={v} x1="0" x2={width} y1={height * v} y2={height * v} stroke="#e0e8e3" strokeDasharray="5 6" />)}
+          {points.length > 1 && <polyline points={line} fill="none" stroke="#11936c" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
+          {points.map((point, i) => <circle key={`${point.timestamp}-${i}`} cx={x(i)} cy={y(point.value)} r={points.length <= 30 ? 4 : 2} fill="#11936c"><title>{`${displayTime(point.timestamp)} · ${point.event} · ${money(point.value)}`}</title></circle>)}
+        </svg>
+        <div className="performance-axis"><span>{displayTime(first.timestamp)}</span><span>{displayTime(last.timestamp)}</span></div>
+      </div>
+      <p className="performance-caption">{points.length} recorded snapshot{points.length === 1 ? '' : 's'}. Current position valuation uses fixed demo quotes; a flat line after trades is expected.</p>
+    </>}
+    <p className="performance-disclaimer">Educational simulation only. Values are recorded when trades are saved, not continuously or from real market feeds. Account resets start a new history. Historic balances before this feature are unavailable.</p>
+  </section>
+}
+
 function Portfolio({ account }: { account: Account }) {
   const [showFilters, setShowFilters] = useState(false)
   const [tickerFilter, setTickerFilter] = useState('all')
@@ -474,6 +513,7 @@ function Portfolio({ account }: { account: Account }) {
         <SummaryCard label="Stock equity" value={money(stockEquity(account))} note={`Across ${account.positions.length} positions`} />
         <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account))} note="Based on demo prices" variant="positive" />
       </section>
+      <PortfolioPerformance account={account} />
       <section className="panel data-panel">
         <div className="panel-heading"><div><span className="card-label">Current positions</span><h2>Your holdings</h2></div><span className="subtle">Fixed demo quotes</span></div>
         <div className="table-scroll">
@@ -905,7 +945,7 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
     const result = submitTrade(account, side, symbol, shares)
     if (result.error) return result.error
     if (!result.account) return 'Unable to complete order.'
-    if (!await accountCloud.apply(result.account)) return 'Trade was not saved. Please reload your cloud account and retry.'
+    if (!await accountCloud.apply(withPerformanceEvent(account, result.account, side))) return 'Trade was not saved. Please reload your cloud account and retry.'
     return `${side === 'buy' ? 'Bought' : 'Sold'} ${shares} ${symbol} shares for ${money(shares * DEMO_QUOTES[symbol].price)}. ${side === 'sell' ? 'Proceeds are unsettled until the next business day (weekends excluded).' : 'Your portfolio has been updated.'}`
   }
   const content = (() => {
@@ -914,7 +954,7 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
     if (page === 'portfolio') return <Portfolio account={account} />
     if (page === 'watchlists') return <Watchlists watchlists={watchlists} setWatchlists={(next) => { void listCloud.apply(next) }} selectTicker={selectTicker} />
     if (page === 'chat') return <Chat userId={userId} />
-    return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) void accountCloud.apply(initialAccount()) }} />
+    return <Settings apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) void accountCloud.apply(withPerformanceEvent(account, initialAccount(), 'reset')) }} />
   })()
   if (!ready) return <main className="login-page"><section className="login-card"><h1>Loading your saved Quantible account</h1><p>{storageError || 'Connecting to your private Supabase portfolio and watchlists…'}</p>{storageError && <button className="primary-button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry loading cloud data</button>}</section></main>
   return <><div aria-live="polite" className="cloud-status">{storageError ? <><strong>Cloud save error:</strong> {storageError} <button type="button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry</button></> : saving ? 'Saving to Supabase…' : 'Portfolio & watchlists saved to Supabase'}</div><div aria-busy={saving} style={saving || !!storageError ? { pointerEvents: 'none', opacity: .8 } : undefined}><AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} onSignOut={onSignOut}>{content}</AppShell></div></>
