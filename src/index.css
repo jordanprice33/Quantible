@@ -513,3 +513,24 @@ td.settlement { color: #52605a; font-size: 9px; text-transform: uppercase; }
 .analytics-empty { color: var(--muted); padding: 14px 0; font-size: 12px; }
 @media (max-width: 760px) { .analytics-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .analytics-metrics, .analytics-two-col { grid-template-columns: 1fr; } }
+
+/* Feature 11: real unread counts (never use a hard-coded notification number). */
+.room-sidebar button:not(.create-room) .room-unread {
+  display: inline-block; margin-left: 8px; padding: 2px 6px; border-radius: 10px;
+  background: var(--lime); color: #14231b; font-size: 10px; font-weight: 700;
+}
+.nav-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; }
+
+/* Feature 12: message replies, reactions, and account-safe @mentions */
+.chat-message-content { min-width: 0; }
+.chat-reply-preview { display: flex; flex-direction: column; gap: 3px; max-width: 100%; margin: 7px 0 8px; padding: 7px 10px; border-left: 3px solid #8caa9a; background: #eff5f0; color: #5c675f; font-size: 10px; }
+.chat-reply-preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-reactions { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 3px; }
+.chat-reactions button { border: 1px solid #d6e2d9; border-radius: 11px; padding: 4px 8px; background: #fff; color: #3f5145; font-size: 10px; cursor: pointer; }
+.chat-reactions button.selected { border-color: #1f8d62; background: #e4f5eb; }
+.chat-reactions button:disabled { opacity: .5; cursor: wait; }
+.chat-mention { color: #176c47; font-weight: 700; }
+.chat-mentioned-me { background: #d5f1dd; border-radius: 3px; }
+.chat-composing-reply { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 11px; border-bottom: 1px solid #dbe5de; color: #45584e; font-size: 10px; }
+.chat-composing-reply span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-composing-reply button { border: 0; background: transparent; cursor: pointer; }
