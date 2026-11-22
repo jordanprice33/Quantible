@@ -550,3 +550,9 @@ td.settlement { color: #52605a; font-size: 9px; text-transform: uppercase; }
 .chat-profile-card p { margin-top: 18px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
 .chat-profile-close { position: absolute; top: 13px; right: 13px; border: 0; background: transparent; color: var(--muted); }
 .profile-avatar { display: grid; place-items: center; width: 57px; height: 57px; border-radius: 50%; color: #fff; background: var(--green-dark); font-weight: 700; font-size: 20px; }
+
+/* Feature 14 — quote mode selector and source status */
+.market-mode-banner { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; padding:10px 24px; background:#edf5f0; border-bottom:1px solid #bcd8c8; font-size:13px; color:#153e31 }
+.market-mode-banner label { font-weight:700 }
+.market-mode-banner select { max-width:240px; padding:6px 10px; border:1px solid #a9c8b7; border-radius:5px; background:#fff; font:inherit }
+.market-mode-banner small { flex-basis:100%; color:#496957; }
