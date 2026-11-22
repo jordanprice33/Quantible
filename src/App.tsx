@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { useCloudSnapshot } from './useCloudSnapshot'
+import { calculateTradingStats } from './tradingAnalytics'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, authConfigured } from './supabase'
 import { WatchlistState, addSymbol, alertKey, clearPriceAlert, createList, deleteList, loadWatchlists, removeSymbol, renameList, saveWatchlists, setPriceAlert } from './watchlists'
@@ -453,6 +454,39 @@ function PortfolioPerformance({ account }: { account: Account }) {
   </section>
 }
 
+function TradingAnalytics({ account }: { account: Account }) {
+  const stats = calculateTradingStats(account)
+  const signed = (value: number) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${money(Math.abs(value))}`
+  const signedClass = (value: number) => value > 0 ? 'positive' : value < 0 ? 'negative' : ''
+  return <section className="panel analytics-panel" aria-label="Trading statistics and realized profit and loss">
+    <div className="panel-heading">
+      <div><span className="card-label">Trading analytics · Actual simulation ledger</span><h2>Trading statistics</h2></div>
+      <span className="subtle">Since last account reset</span>
+    </div>
+    <div className="analytics-metrics">
+      <div className="analytics-metric"><span className="card-label">Total executed trades</span><strong>{stats.totalTrades}</strong><small>{stats.buys} buys · {stats.sells} sells</small></div>
+      <div className="analytics-metric"><span className="card-label">Realized P&amp;L</span><strong className={signedClass(stats.realizedPnL)}>{signed(stats.realizedPnL)}</strong><small>Matched sell trades only</small></div>
+      <div className="analytics-metric"><span className="card-label">Win rate</span><strong>{stats.winRate === null ? '—' : `${stats.winRate.toFixed(1)}%`}</strong><small>{stats.wins} wins · {stats.losses} losses · {stats.breakeven} break-even</small></div>
+      <div className="analytics-metric"><span className="card-label">Completed sell trades</span><strong>{stats.matchedSales}</strong><small>Including partial exits</small></div>
+      <div className="analytics-metric"><span className="card-label">Average winning sale</span><strong className="positive">{stats.avgWin === null ? '—' : signed(stats.avgWin)}</strong><small>Profitable exits only</small></div>
+      <div className="analytics-metric"><span className="card-label">Average losing sale</span><strong className="negative">{stats.avgLoss === null ? '—' : signed(stats.avgLoss)}</strong><small>Losing exits only</small></div>
+    </div>
+    {stats.unmatchedSales > 0 && <p className="analytics-warning" role="status">{stats.unmatchedSales} sell trade{stats.unmatchedSales === 1 ? '' : 's'} excluded from P&amp;L because the saved history lacks enough earlier buys to determine cost basis.</p>}
+    {stats.matchedSales === 0 ? <p className="analytics-empty">No completed buy-then-sell trades to analyze yet. Buy and then sell simulated shares to generate realized results.</p> : <>
+      <div className="analytics-two-col">
+        <div className="analytics-detail"><span className="card-label">Largest winning sale</span><strong className="positive">{stats.biggestWin === null ? '—' : signed(stats.biggestWin)}</strong></div>
+        <div className="analytics-detail"><span className="card-label">Largest losing sale</span><strong className="negative">{stats.biggestLoss === null ? '—' : signed(stats.biggestLoss)}</strong></div>
+      </div>
+      <div className="analytics-table-title"><h3>Realized results by stock</h3><span className="subtle">Weighted-average cost basis</span></div>
+      <div className="table-scroll"><table>
+        <thead><tr><th>Ticker</th><th>Sell trades</th><th>Shares sold</th><th>Realized P&amp;L</th></tr></thead>
+        <tbody>{stats.byTicker.map(item => <tr key={item.ticker}><td className="mono"><strong>{item.ticker}</strong></td><td>{item.sells}</td><td>{item.sharesSold}</td><td className={signedClass(item.realizedPnL)}>{signed(item.realizedPnL)}</td></tr>)}</tbody>
+      </table></div>
+    </>}
+    <p className="performance-disclaimer">Win rate counts profitable sells divided by profitable plus losing sells; break-even sales are listed separately. This is not a per-position win rate. Realized P&amp;L uses the same weighted-average cost method as simulated holdings. Open positions and unrealized P&amp;L are excluded. Demo quotes are fixed; identical-price buys and sells produce break-even trades. No real-market performance is implied.</p>
+  </section>
+}
+
 function Portfolio({ account }: { account: Account }) {
   const [showFilters, setShowFilters] = useState(false)
   const [tickerFilter, setTickerFilter] = useState('all')
@@ -514,6 +548,7 @@ function Portfolio({ account }: { account: Account }) {
         <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account))} note="Based on demo prices" variant="positive" />
       </section>
       <PortfolioPerformance account={account} />
+      <TradingAnalytics account={account} />
       <section className="panel data-panel">
         <div className="panel-heading"><div><span className="card-label">Current positions</span><h2>Your holdings</h2></div><span className="subtle">Fixed demo quotes</span></div>
         <div className="table-scroll">
