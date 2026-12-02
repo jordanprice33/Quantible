@@ -1,4 +1,4 @@
-/** Local-only educational trading simulation. No broker or market-data API is used. */
+/** Educational trading simulator. Optional Alpaca IEX quotes never place real orders. */
 export const DEMO_QUOTES: Record<string, { name: string; price: number }> = {
   AAPL: { name: 'Apple Inc.', price: 189.42 },
   MSFT: { name: 'Microsoft Corp.', price: 415.0 },
@@ -38,9 +38,9 @@ const STORAGE_KEY = 'quantible-demo-trading-v1'
 export const initialAccount = (): Account => ({ settledCash: 100000, unsettledCash: 0, positions: [], transactions: [], performanceHistory: [] })
 export const money = (value: number) => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 export const roundCents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
-export const stockEquity = (account: Account) => roundCents(account.positions.reduce((sum, p) => sum + p.shares * (DEMO_QUOTES[p.ticker]?.price ?? 0), 0))
-export const totalValue = (account: Account) => roundCents(account.settledCash + account.unsettledCash + stockEquity(account))
-export const unrealizedPnL = (account: Account) => roundCents(account.positions.reduce((sum, p) => sum + p.shares * ((DEMO_QUOTES[p.ticker]?.price ?? 0) - p.averageCost), 0))
+export const stockEquity = (account: Account, prices: Record<string, number> = {}) => roundCents(account.positions.reduce((sum, p) => sum + p.shares * (prices[p.ticker] ?? DEMO_QUOTES[p.ticker]?.price ?? 0), 0))
+export const totalValue = (account: Account, prices: Record<string, number> = {}) => roundCents(account.settledCash + account.unsettledCash + stockEquity(account, prices))
+export const unrealizedPnL = (account: Account, prices: Record<string, number> = {}) => roundCents(account.positions.reduce((sum, p) => sum + p.shares * ((prices[p.ticker] ?? DEMO_QUOTES[p.ticker]?.price ?? 0) - p.averageCost), 0))
 
 /** Date-only local business-day settlement for demo purposes (excludes weekends, not holidays). */
 export function nextBusinessDay(date = new Date()): string {
@@ -69,11 +69,11 @@ export function settleDue(account: Account, now = new Date()): Account {
  * With fixed demo quotes, trading normally transfers value between cash and shares, so a flat
  * performance curve is expected (the app must not manufacture market movements).
  */
-export function withPerformanceEvent(before: Account, after: Account, event: 'buy' | 'sell' | 'reset', now = new Date()): Account {
+export function withPerformanceEvent(before: Account, after: Account, event: 'buy' | 'sell' | 'reset', now = new Date(), prices: Record<string, number> = {}): Account {
   const safe = Array.isArray(before.performanceHistory) ? before.performanceHistory : []
   const point = (account: Account, timestamp: string, kind: PerformancePoint['event']): PerformancePoint => ({
-    timestamp, value: totalValue(account), cash: roundCents(account.settledCash + account.unsettledCash),
-    stockEquity: stockEquity(account), event: kind,
+    timestamp, value: totalValue(account, prices), cash: roundCents(account.settledCash + account.unsettledCash),
+    stockEquity: stockEquity(account, prices), event: kind,
   })
   // Start a new history on account reset; do not plot reset as a trading loss or gain.
   if (event === 'reset') return { ...after, performanceHistory: [point(after, now.toISOString(), 'reset')] }
@@ -93,11 +93,13 @@ export function loadAccount(userId: string): Account {
 export function saveAccount(account: Account, userId: string) {
   try { localStorage.setItem(`${STORAGE_KEY}:${userId}`, JSON.stringify(account)) } catch { /* Storage may be blocked; app remains usable until refresh. */ }
 }
-export function submitTrade(account: Account, side: 'buy' | 'sell', ticker: string, shares: number, now = new Date()): { account?: Account; error?: string } {
+export function submitTrade(account: Account, side: 'buy' | 'sell', ticker: string, shares: number, now = new Date(), overridePrice?: number): { account?: Account; error?: string } {
   const quote = DEMO_QUOTES[ticker]
   if (!quote) return { error: 'This ticker has no simulated quote.' }
+  if (overridePrice !== undefined && (!Number.isFinite(overridePrice) || overridePrice <= 0)) return { error: 'Live quote is invalid.' }
+  const fillPrice = overridePrice ?? quote.price
   if (!Number.isSafeInteger(shares) || shares <= 0) return { error: 'Enter a positive whole number of shares.' }
-  const total = roundCents(shares * quote.price)
+  const total = roundCents(shares * fillPrice)
   if (!Number.isFinite(total) || total > 1e12) return { error: 'Order amount exceeds the simulation limit.' }
   const active = settleDue(account, now)
   const owned = active.positions.find(p => p.ticker === ticker)
@@ -114,7 +116,7 @@ export function submitTrade(account: Account, side: 'buy' | 'sell', ticker: stri
   }
   const transaction: Transaction = {
     id: `${now.getTime()}-${Math.random().toString(36).slice(2, 10)}`,
-    timestamp: now.toISOString(), ticker, side, shares, price: quote.price, total,
+    timestamp: now.toISOString(), ticker, side, shares, price: fillPrice, total,
     settlementDate: side === 'sell' ? nextBusinessDay(now) : 'Settled',
   }
   return { account: {

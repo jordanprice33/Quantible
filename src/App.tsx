@@ -1,12 +1,15 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { useCloudSnapshot } from './useCloudSnapshot'
 import { useChatUnread } from './useChatUnread'
+import { isFreshMarketQuote, useMarketQuotes, type MarketQuotes } from './useMarketQuotes'
 import { calculateTradingStats } from './tradingAnalytics'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, authConfigured } from './supabase'
 import { WatchlistState, addSymbol, alertKey, clearPriceAlert, createList, deleteList, loadWatchlists, removeSymbol, renameList, saveWatchlists, setPriceAlert } from './watchlists'
 import { Account, DEMO_QUOTES, initialAccount, loadAccount, money, saveAccount, settleDue, stockEquity, submitTrade, totalValue, unrealizedPnL, withPerformanceEvent } from './trading'
 
+type PriceMode = 'demo' | 'iex'
+const displayQuote = (symbol: string, prices: Record<string, number>) => ({ ...DEMO_QUOTES[symbol], price: prices[symbol] ?? DEMO_QUOTES[symbol]?.price ?? 0 })
 type Page = 'dashboard' | 'stock' | 'portfolio' | 'watchlists' | 'chat' | 'settings'
 type PublicProfile = { id: string; display_name: string; bio: string; updated_at: string }
 type ProfileMap = Record<string, PublicProfile>
@@ -55,6 +58,8 @@ function AppShell({
   userEmail,
   displayName,
   unreadCount,
+  prices,
+  priceMode,
   children,
 }: {
   page: Page
@@ -66,6 +71,8 @@ function AppShell({
   userEmail: string
   displayName: string
   unreadCount: number
+  prices: Record<string, number>
+  priceMode: PriceMode
   children: React.ReactNode
 }) {
   const [cashOpen, setCashOpen] = useState(false)
@@ -153,8 +160,8 @@ function AppShell({
           <div className="market-status">
             <span />
             <div>
-              <strong>Demo mode</strong>
-              <small>Fixed simulated prices</small>
+              <strong>{priceMode === 'iex' ? 'IEX price mode' : 'Demo mode'}</strong>
+              <small>{priceMode === 'iex' ? 'IEX quotes · simulated trades' : 'Fixed simulated prices'}</small>
             </div>
           </div>
           <button className="mobile-trigger" type="button" onClick={() => setMobileOpen(!mobileOpen)}>
@@ -190,7 +197,7 @@ function AppShell({
                 <div className="cash-popover">
                   <div><span>Settled cash</span><strong>{money(account.settledCash)}</strong></div>
                   <div><span>Unsettled cash</span><strong>{money(account.unsettledCash)}</strong></div>
-                  <div><span>Stock equity</span><strong>{money(stockEquity(account))}</strong></div>
+                  <div><span>Stock equity</span><strong>{money(stockEquity(account, prices))}</strong></div>
                   <button type="button" onClick={() => navigate('portfolio')}>View portfolio ledger</button>
                 </div>
               )}
@@ -245,29 +252,29 @@ function SummaryCard({
   )
 }
 
-function Dashboard({ setPage, apiConnected, account, selectTicker, watchlists }: { setPage: (page: Page) => void; apiConnected: boolean; account: Account; selectTicker: (ticker: string) => void; watchlists: WatchlistState }) {
+function Dashboard({ setPage, apiConnected, account, selectTicker, watchlists, prices, priceMode }: { setPage: (page: Page) => void; apiConnected: boolean; account: Account; selectTicker: (ticker: string) => void; watchlists: WatchlistState; prices: Record<string, number>; priceMode: PriceMode }) {
   const [moverType, setMoverType] = useState('Gainers')
   return (
     <div className="page">
-      <PageIntro eyebrow="Dashboard / Overview" title="Market overview" action={<p className="as-of">Quotes <strong>simulated · fixed</strong></p>} />
+      <PageIntro eyebrow="Dashboard / Overview" title="Market overview" action={<p className="as-of">Quotes <strong>{priceMode === 'iex' ? 'Alpaca IEX · latest trades' : 'simulated · fixed'}</strong></p>} />
       <section className="summary-grid" aria-label="Portfolio summary">
-        <SummaryCard label="Total portfolio value" value={money(totalValue(account))} note="Virtual account value" variant="dark" />
+        <SummaryCard label="Total portfolio value" value={money(totalValue(account, prices))} note="Virtual account value" variant="dark" />
         <SummaryCard label="Total cash" value={money(account.settledCash + account.unsettledCash)} note={`${money(account.settledCash)} settled · ${money(account.unsettledCash)} pending`} />
-        <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account))} note="Based on demo prices" variant="positive" />
+        <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account, prices))} note={priceMode === 'iex' ? 'IEX quotes (missing: demo fallback)' : 'Based on demo prices'} variant="positive" />
         <SummaryCard label="Buying power" value={money(account.settledCash)} note="Settled cash available" />
       </section>
 
       <section className="dashboard-split">
         <div className="panel allocation-panel">
           <div className="panel-heading">
-            <div><span className="card-label">Portfolio allocation</span><h2>{money(totalValue(account))}</h2></div>
+            <div><span className="card-label">Portfolio allocation</span><h2>{money(totalValue(account, prices))}</h2></div>
             <button className="text-button" type="button" onClick={() => setPage('portfolio')}>View portfolio →</button>
           </div>
           <div className="allocation-content">
-            <div className="donut" aria-label="Demo portfolio allocation"><div><strong>{Math.round(stockEquity(account) / Math.max(1, totalValue(account)) * 100)}%</strong><span>Invested</span></div></div>
+            <div className="donut" aria-label="Demo portfolio allocation"><div><strong>{Math.round(stockEquity(account, prices) / Math.max(1, totalValue(account, prices)) * 100)}%</strong><span>Invested</span></div></div>
             <div className="legend">
               <div><i className="swatch cash" /><span>Cash</span><strong>{money(account.settledCash + account.unsettledCash)}</strong></div>
-              {account.positions.map((position) => <div key={position.ticker}><i className="swatch aapl" /><span>{position.ticker}</span><strong>{money(position.shares * DEMO_QUOTES[position.ticker].price)}</strong></div>)}
+              {account.positions.map((position) => <div key={position.ticker}><i className="swatch aapl" /><span>{position.ticker}</span><strong>{money(position.shares * displayQuote(position.ticker, prices).price)}</strong></div>)}
             </div>
           </div>
         </div>
@@ -277,12 +284,12 @@ function Dashboard({ setPage, apiConnected, account, selectTicker, watchlists }:
             <button className="text-button" type="button" onClick={() => setPage('watchlists')}>Manage →</button>
           </div>
           {(watchlists.lists.find(list => list.id === watchlists.activeId)?.symbols ?? []).slice(0, 3).map(symbol => {
-            const quote = DEMO_QUOTES[symbol]
+            const quote = DEMO_QUOTES[symbol] ? displayQuote(symbol, prices) : undefined
             return <button className="watch-row" key={symbol} type="button" onClick={() => quote ? selectTicker(symbol) : setPage('watchlists')}>
               <span className="ticker-logo">{symbol[0]}</span>
               <span><strong>{symbol}</strong><small>{quote?.name ?? 'Watchlist symbol'}</small></span>
               <span className="sparkline">⌁</span>
-              <span><strong>{quote ? money(quote.price) : '—'}</strong><small>{quote ? 'Demo price' : 'No demo quote'}</small></span>
+              <span><strong>{quote ? money(quote.price) : '—'}</strong><small>{quote ? priceMode === 'iex' && prices[symbol] !== undefined ? 'IEX trade' : 'Demo fallback' : 'No quote'}</small></span>
             </button>
           })}
           {(watchlists.lists.find(list => list.id === watchlists.activeId)?.symbols.length ?? 0) === 0 && <p className="watch-empty">No symbols yet. Add one on the Watchlists page.</p>}
@@ -350,18 +357,19 @@ function PriceChart() {
   )
 }
 
-function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { setPage: (page: Page) => void; ticker: string; account: Account; onTrade: (side: 'buy' | 'sell', ticker: string, shares: number) => Promise<string>; onAddToWatchlist: (symbol: string) => string }) {
+function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist, prices, priceMode, liveQuote }: { setPage: (page: Page) => void; ticker: string; account: Account; onTrade: (side: 'buy' | 'sell', ticker: string, shares: number) => Promise<string>; onAddToWatchlist: (symbol: string) => string; prices: Record<string, number>; priceMode: PriceMode; liveQuote?: {price: number; timestamp: string} }) {
   const [side, setSide] = useState<'buy' | 'sell'>('buy')
   const [shares, setShares] = useState(10)
   const [timeframe, setTimeframe] = useState('1D')
   const [notice, setNotice] = useState('')
   const [executing, setExecuting] = useState(false)
-  const quote = DEMO_QUOTES[ticker] ?? DEMO_QUOTES.AAPL
+  const quote = displayQuote(ticker, prices)
   const total = money(shares * quote.price)
   const owned = account.positions.find(position => position.ticker === ticker)?.shares ?? 0
   const execute = async () => {
     if (executing) return
     if (!Number.isSafeInteger(shares) || shares < 1) { setNotice('Enter a positive whole number of shares.'); return }
+    if (priceMode === 'iex' && !isFreshMarketQuote(liveQuote)) { setNotice('IEX quote is missing or more than 5 minutes old. Switch to Demo prices to trade.'); return }
     if (!window.confirm(`${side === 'buy' ? 'Buy' : 'Sell'} ${shares} ${ticker} shares at ${money(quote.price)} each for ${total}?\n\nThis uses virtual money only.`)) return
     setExecuting(true)
     try { setNotice(await onTrade(side, ticker, shares)) } finally { setExecuting(false) }
@@ -375,10 +383,10 @@ function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { 
         action={<button className="secondary-button" type="button" onClick={() => setNotice(onAddToWatchlist(ticker))}>＋ Add to watchlist</button>}
       />
       <div className="quote-strip">
-        <div className="quote-symbol"><span className="ticker-logo">{ticker[0]}</span><div><strong>{ticker}</strong><small>Demo quote · USD</small></div></div>
+        <div className="quote-symbol"><span className="ticker-logo">{ticker[0]}</span><div><strong>{ticker}</strong><small>{priceMode === 'iex' && prices[ticker] !== undefined ? 'Alpaca IEX trade · USD' : 'Fixed demo quote · USD'}</small></div></div>
         <strong className="quote-price">{money(quote.price)}</strong>
-        <span className="quote-change">Fixed demo price</span>
-        <span className="quote-status">Simulated · Not live market data</span>
+        <span className="quote-change">{priceMode === 'iex' ? (liveQuote ? `Trade time: ${new Date(liveQuote.timestamp).toLocaleString()}` : 'No IEX trade received') : 'Fixed demo price'}</span>
+        <span className="quote-status">{priceMode === 'iex' ? (isFreshMarketQuote(liveQuote) ? 'Recent IEX trade · not consolidated market price' : 'Stale/missing IEX data · trading blocked') : 'Simulated · Not live market data'}</span>
       </div>
       <section className="trade-layout">
         <div className="panel chart-panel">
@@ -388,7 +396,7 @@ function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { 
           </div>
           <PriceChart />
           <div className="key-stats">
-            <div><span>Demo fill price</span><strong>{money(quote.price)}</strong></div>
+            <div><span>Indicative fill price</span><strong>{money(quote.price)}</strong></div>
             <div><span>Chart</span><strong>Illustrative only</strong></div>
           </div>
         </div>
@@ -409,10 +417,10 @@ function StockDetail({ setPage, ticker, account, onTrade, onAddToWatchlist }: { 
           </div>
           <div className="available"><span>Settled cash available</span><strong>{money(account.settledCash)}</strong></div>
           <div className="available"><span>{ticker} shares owned</span><strong>{owned}</strong></div>
-          <button className="primary-button execute" type="button" onClick={execute} disabled={executing}>
+          <button className="primary-button execute" type="button" onClick={execute} disabled={executing || (priceMode === 'iex' && !isFreshMarketQuote(liveQuote))}>
             {executing ? 'Saving order…' : `Confirm ${side} order`} <span>→</span>
           </button>
-          <p className="ticket-note">Fixed demo quotes · Virtual money only · No real trades</p>
+          <p className="ticket-note">{priceMode === 'iex' ? 'Latest IEX trade is indicative, not an executable market price · Simulated fills only' : 'Fixed demo quotes · Virtual money only · No real trades'}</p>
         </aside>
       </section>
       <section className="panel discussion">
@@ -492,11 +500,11 @@ function TradingAnalytics({ account }: { account: Account }) {
         <tbody>{stats.byTicker.map(item => <tr key={item.ticker}><td className="mono"><strong>{item.ticker}</strong></td><td>{item.sells}</td><td>{item.sharesSold}</td><td className={signedClass(item.realizedPnL)}>{signed(item.realizedPnL)}</td></tr>)}</tbody>
       </table></div>
     </>}
-    <p className="performance-disclaimer">Win rate counts profitable sells divided by profitable plus losing sells; break-even sales are listed separately. This is not a per-position win rate. Realized P&amp;L uses the same weighted-average cost method as simulated holdings. Open positions and unrealized P&amp;L are excluded. Demo quotes are fixed; identical-price buys and sells produce break-even trades. No real-market performance is implied.</p>
+    <p className="performance-disclaimer">Win rate counts profitable sells divided by profitable plus losing sells; break-even sales are listed separately. This is not a per-position win rate. Realized P&amp;L uses the same weighted-average cost method as simulated holdings. Open positions and unrealized P&amp;L are excluded. In demo mode quotes are fixed; identical-price buys and sells produce break-even trades. In IEX mode, executed trades use recent IEX latest-trade prices when available. No actual broker executions occur.</p>
   </section>
 }
 
-function Portfolio({ account }: { account: Account }) {
+function Portfolio({ account, prices, priceMode }: { account: Account; prices: Record<string, number>; priceMode: PriceMode }) {
   const [showFilters, setShowFilters] = useState(false)
   const [tickerFilter, setTickerFilter] = useState('all')
   const [sideFilter, setSideFilter] = useState('all')
@@ -530,20 +538,20 @@ function Portfolio({ account }: { account: Account }) {
   ])
   const exportStatement = () => downloadCsv('quantible-portfolio-statement.csv', [
     ['Quantible - Virtual Portfolio Statement', new Date().toISOString()],
-    ['Demo prices only - Not a brokerage statement'],
+    [priceMode === 'iex' ? 'IEX latest-trade valuation with demo fallback - Not a brokerage statement' : 'Demo prices only - Not a brokerage statement'],
     [],
     ['Account Summary', 'USD'],
     ['Settled Cash', account.settledCash.toFixed(2)],
     ['Unsettled Cash', account.unsettledCash.toFixed(2)],
     ['Total Cash', (account.settledCash + account.unsettledCash).toFixed(2)],
-    ['Stock Equity', stockEquity(account).toFixed(2)],
-    ['Portfolio Value', totalValue(account).toFixed(2)],
-    ['Unrealized P&L', unrealizedPnL(account).toFixed(2)],
+    ['Stock Equity', stockEquity(account, prices).toFixed(2)],
+    ['Portfolio Value', totalValue(account, prices).toFixed(2)],
+    ['Unrealized P&L', unrealizedPnL(account, prices).toFixed(2)],
     [],
     ['Current Holdings'],
-    ['Ticker', 'Shares', 'Average Cost (USD)', 'Demo Price (USD)', 'Market Value (USD)', 'Unrealized P&L (USD)'],
+    ['Ticker', 'Shares', 'Average Cost (USD)', 'Displayed Price (USD)', 'Market Value (USD)', 'Unrealized P&L (USD)'],
     ...account.positions.map(p => {
-      const quote = DEMO_QUOTES[p.ticker]?.price ?? 0
+      const quote = prices[p.ticker] ?? DEMO_QUOTES[p.ticker]?.price ?? 0
       return [p.ticker, p.shares, p.averageCost.toFixed(2), quote.toFixed(2), (quote * p.shares).toFixed(2), ((quote - p.averageCost) * p.shares).toFixed(2)]
     }),
   ])
@@ -551,20 +559,20 @@ function Portfolio({ account }: { account: Account }) {
     <div className="page">
       <PageIntro eyebrow="Portfolio management" title="Portfolio & asset ledger" action={<button className="secondary-button" type="button" onClick={exportStatement}>Export statement</button>} />
       <section className="summary-grid portfolio-summary">
-        <SummaryCard label="Portfolio value" value={money(totalValue(account))} note="Virtual portfolio value" variant="dark" />
+        <SummaryCard label="Portfolio value" value={money(totalValue(account, prices))} note="Virtual portfolio value" variant="dark" />
         <SummaryCard label="Cash balance" value={money(account.settledCash + account.unsettledCash)} note={`${money(account.settledCash)} settled · ${money(account.unsettledCash)} pending`} />
-        <SummaryCard label="Stock equity" value={money(stockEquity(account))} note={`Across ${account.positions.length} positions`} />
-        <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account))} note="Based on demo prices" variant="positive" />
+        <SummaryCard label="Stock equity" value={money(stockEquity(account, prices))} note={`Across ${account.positions.length} positions`} />
+        <SummaryCard label="Unrealized P&L" value={money(unrealizedPnL(account, prices))} note={priceMode === 'iex' ? 'IEX quotes (missing: demo fallback)' : 'Based on demo prices'} variant="positive" />
       </section>
       <PortfolioPerformance account={account} />
       <TradingAnalytics account={account} />
       <section className="panel data-panel">
-        <div className="panel-heading"><div><span className="card-label">Current positions</span><h2>Your holdings</h2></div><span className="subtle">Fixed demo quotes</span></div>
+        <div className="panel-heading"><div><span className="card-label">Current positions</span><h2>Your holdings</h2></div><span className="subtle">{priceMode === 'iex' ? 'IEX latest trades / demo fallback' : 'Fixed demo quotes'}</span></div>
         <div className="table-scroll">
           <table>
             <thead><tr><th>Ticker</th><th>Shares</th><th>Avg. cost</th><th>Price</th><th>Market value</th><th>Unrealized P&L</th></tr></thead>
             <tbody>{account.positions.length === 0 ? <tr><td colSpan={6}>No holdings yet. Visit the Stock Detail page to buy shares.</td></tr> : account.positions.map((position) => {
-              const price = DEMO_QUOTES[position.ticker]?.price ?? 0
+              const price = prices[position.ticker] ?? DEMO_QUOTES[position.ticker]?.price ?? 0
               const pnl = (price - position.averageCost) * position.shares
               return <tr key={position.ticker}><td><span className="ticker-logo small">{position.ticker[0]}</span><strong>{position.ticker}</strong></td><td>{position.shares}</td><td className="mono">{money(position.averageCost)}</td><td className="mono">{money(price)}</td><td className="mono">{money(price * position.shares)}</td><td className={pnl >= 0 ? 'positive' : 'negative'}>{money(pnl)}</td></tr>
             })}</tbody>
@@ -608,7 +616,7 @@ function Portfolio({ account }: { account: Account }) {
   )
 }
 
-function Watchlists({ watchlists, setWatchlists, selectTicker }: { watchlists: WatchlistState; setWatchlists: (next: WatchlistState) => void; selectTicker: (ticker: string) => void }) {
+function Watchlists({ watchlists, setWatchlists, selectTicker, prices, priceMode }: { watchlists: WatchlistState; setWatchlists: (next: WatchlistState) => void; selectTicker: (ticker: string) => void; prices: Record<string, number>; priceMode: PriceMode }) {
   const active = watchlists.lists.find(list => list.id === watchlists.activeId) ?? watchlists.lists[0]
   const [selected, setSelected] = useState('')
   const [notice, setNotice] = useState('')
@@ -666,7 +674,7 @@ function Watchlists({ watchlists, setWatchlists, selectTicker }: { watchlists: W
     setWatchlists(clearPriceAlert(watchlists, active.id, currentSymbol))
     setNotice(`Removed ${currentSymbol} alert.`)
   }
-  const demoPrice = DEMO_QUOTES[currentSymbol]?.price
+  const demoPrice = priceMode === 'iex' ? prices[currentSymbol] : DEMO_QUOTES[currentSymbol]?.price
   const targetMet = selectedAlert && demoPrice !== undefined &&
     (selectedAlert.direction === 'above' ? demoPrice >= selectedAlert.target : demoPrice <= selectedAlert.target)
   return (
@@ -688,7 +696,7 @@ function Watchlists({ watchlists, setWatchlists, selectTicker }: { watchlists: W
               <thead><tr><th>Symbol</th><th>Last</th><th>Change</th><th>Volume</th><th>Alert</th><th>Scan flags</th></tr></thead>
               <tbody>{active.symbols.length === 0 ? <tr><td colSpan={6}>This list is empty. Click “Add symbol” to get started.</td></tr> : active.symbols.map(symbol => {
                 const sample = watchRows.find(row => row[0] === symbol)
-                const quote = DEMO_QUOTES[symbol]
+                const quote = DEMO_QUOTES[symbol] ? displayQuote(symbol, prices) : undefined
                 return <tr className={currentSymbol === symbol ? 'selected' : ''} onClick={() => setSelected(symbol)} key={symbol}>
                   <td className="symbol-cell"><span className="ticker-logo small">{symbol[0]}</span>{symbol}</td>
                   <td className="mono">{quote ? money(quote.price) : sample?.[1] ?? '—'}</td>
@@ -700,7 +708,7 @@ function Watchlists({ watchlists, setWatchlists, selectTicker }: { watchlists: W
               })}</tbody>
             </table>
           </div>
-          <p className="watch-help">Price alerts compare against static simulated quotes while you are viewing this page. They do not monitor live markets, run in the background, or send push/email notifications. Unavailable symbols cannot be evaluated.</p>
+          <p className="watch-help">Price alerts compare against the currently selected price source while you are viewing this page. They do not monitor live markets, run in the background, or send push/email notifications. Unavailable symbols cannot be evaluated.</p>
           {currentSymbol && <div className="selected-stock">
             <div><span className="ticker-logo">{currentSymbol[0]}</span><div><span className="card-label">Selected symbol</span><h2>{currentSymbol}</h2></div></div>
             <div className="mini-chart">⌁</div>
@@ -1073,6 +1081,12 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
   const ready = accountCloud.ready && listCloud.ready
   const saving = accountCloud.saving || listCloud.saving
   const storageError = accountCloud.error || listCloud.error
+  const [priceMode, setPriceMode] = useState<PriceMode>('demo')
+  const market = useMarketQuotes(priceMode === 'iex')
+  // A missing IEX quote has a clearly identified demo fallback for portfolio display only.
+  const prices: Record<string, number> = Object.fromEntries(
+    Object.entries(market.quotes).filter(([, quote]) => isFreshMarketQuote(quote)).map(([symbol, quote]) => [symbol, quote.price]),
+  )
   const chatUnread = useChatUnread(userId)
   const [profiles, setProfiles] = useState<ProfileMap>({})
   const [profileError, setProfileError] = useState('')
@@ -1117,22 +1131,28 @@ function QuantibleWorkspace({ userId, userEmail, onSignOut }: { userId: string; 
     return result.error ?? 'Unable to add symbol.'
   }
   const trade = async (side: 'buy' | 'sell', symbol: string, shares: number): Promise<string> => {
-    const result = submitTrade(account, side, symbol, shares)
+    if (priceMode === 'iex' && !isFreshMarketQuote(market.quotes[symbol])) return 'IEX quote missing/stale. Switch to Demo prices or retry when the market is trading.'
+    const result = submitTrade(account, side, symbol, shares, new Date(), priceMode === 'iex' ? market.quotes[symbol].price : undefined)
     if (result.error) return result.error
     if (!result.account) return 'Unable to complete order.'
-    if (!await accountCloud.apply(withPerformanceEvent(account, result.account, side))) return 'Trade was not saved. Please reload your cloud account and retry.'
-    return `${side === 'buy' ? 'Bought' : 'Sold'} ${shares} ${symbol} shares for ${money(shares * DEMO_QUOTES[symbol].price)}. ${side === 'sell' ? 'Proceeds are unsettled until the next business day (weekends excluded).' : 'Your portfolio has been updated.'}`
+    if (!await accountCloud.apply(withPerformanceEvent(account, result.account, side, new Date(), prices))) return 'Trade was not saved. Please reload your cloud account and retry.'
+    return `${side === 'buy' ? 'Bought' : 'Sold'} ${shares} ${symbol} shares for ${money(shares * (priceMode === 'iex' ? market.quotes[symbol].price : DEMO_QUOTES[symbol].price))}. ${side === 'sell' ? 'Proceeds are unsettled until the next business day (weekends excluded).' : 'Your portfolio has been updated.'}`
   }
   const content = (() => {
-    if (page === 'dashboard') return <Dashboard setPage={setPage} apiConnected={apiConnected} account={account} selectTicker={selectTicker} watchlists={watchlists} />
-    if (page === 'stock') return <StockDetail setPage={setPage} ticker={ticker} account={account} onTrade={trade} onAddToWatchlist={addToWatchlist} />
-    if (page === 'portfolio') return <Portfolio account={account} />
-    if (page === 'watchlists') return <Watchlists watchlists={watchlists} setWatchlists={(next) => { void listCloud.apply(next) }} selectTicker={selectTicker} />
+    if (page === 'dashboard') return <Dashboard setPage={setPage} apiConnected={apiConnected} account={account} selectTicker={selectTicker} watchlists={watchlists} prices={prices} priceMode={priceMode} />
+    if (page === 'stock') return <StockDetail setPage={setPage} ticker={ticker} account={account} onTrade={trade} onAddToWatchlist={addToWatchlist} prices={prices} priceMode={priceMode} liveQuote={market.quotes[ticker]} />
+    if (page === 'portfolio') return <Portfolio account={account} prices={prices} priceMode={priceMode} />
+    if (page === 'watchlists') return <Watchlists watchlists={watchlists} setWatchlists={(next) => { void listCloud.apply(next) }} selectTicker={selectTicker} prices={prices} priceMode={priceMode} />
     if (page === 'chat') return <Chat userId={userId} unreadCounts={chatUnread.counts} onRead={chatUnread.markRead} unreadError={chatUnread.error} profiles={profiles} />
     return <Settings userId={userId} profiles={profiles} onProfileSaved={(profile) => setProfiles(previous => ({ ...previous, [profile.id]: profile }))} apiConnected={apiConnected} setApiConnected={setApiConnected} resetAccount={() => { if (window.confirm('Reset all simulated holdings and transaction history to $100,000? This cannot be undone.')) void accountCloud.apply(withPerformanceEvent(account, initialAccount(), 'reset')) }} />
   })()
   if (!ready) return <main className="login-page"><section className="login-card"><h1>Loading your saved Quantible account</h1><p>{storageError || 'Connecting to your private Supabase portfolio and watchlists…'}</p>{storageError && <button className="primary-button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry loading cloud data</button>}</section></main>
-  return <><div aria-live="polite" className="cloud-status">{profileError ? `${profileError} · ` : ''}{storageError ? <><strong>Cloud save error:</strong> {storageError} <button type="button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry</button></> : saving ? 'Saving to Supabase…' : 'Portfolio & watchlists saved to Supabase'}</div><div aria-busy={saving} style={saving || !!storageError ? { pointerEvents: 'none', opacity: .8 } : undefined}><AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} displayName={profileName(userId, profiles, userId)} unreadCount={chatUnread.total} onSignOut={onSignOut}>{content}</AppShell></div></>
+  return <><div className="market-mode-banner" role="region" aria-label="Market pricing source">
+    <label htmlFor="market-mode">Price source</label>
+    <select id="market-mode" value={priceMode} onChange={e => setPriceMode(e.target.value as PriceMode)}><option value="demo">Fixed demo quotes</option><option value="iex">Alpaca IEX latest trades</option></select>
+    <span role="status">{priceMode === 'demo' ? 'Simulation prices · unchanged' : market.loading ? 'Checking IEX prices…' : market.error ? `IEX unavailable: ${market.error}` : `IEX latest trades · ${Object.keys(prices).length}/6 recent · ${market.lastFetchedAt ? `checked ${new Date(market.lastFetchedAt).toLocaleTimeString()}` : 'checking'}`}</span>
+    {priceMode === 'iex' && <small>Only IEX exchange · missing/stale quotes use demo values for display; trading blocked for stale symbols. Requires a licensed data plan for public redistribution.</small>}
+  </div><div aria-live="polite" className="cloud-status">{profileError ? `${profileError} · ` : ''}{storageError ? <><strong>Cloud save error:</strong> {storageError} <button type="button" onClick={() => { void accountCloud.reload(); void listCloud.reload() }}>Retry</button></> : saving ? 'Saving to Supabase…' : 'Portfolio & watchlists saved to Supabase'}</div><div aria-busy={saving} style={saving || !!storageError ? { pointerEvents: 'none', opacity: .8 } : undefined}><AppShell page={page} setPage={setPage} apiConnected={apiConnected} account={account} onSelectTicker={selectTicker} userEmail={userEmail} displayName={profileName(userId, profiles, userId)} unreadCount={chatUnread.total} prices={prices} priceMode={priceMode} onSignOut={onSignOut}>{content}</AppShell></div></>
 }
 
 export default function App() {
