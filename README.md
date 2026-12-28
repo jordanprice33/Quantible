@@ -22,6 +22,14 @@ Sean, Aaron, Joey, James, Jordan, and De'Jon
 - Netlify — live website hosting
 - Supabase — authentication, chat, and cloud data storage
 
+## Project Structure
+
+- `src/` — Application source code.
+- `public/` — Static application assets.
+- `netlify/functions/` — Serverless backend functions.
+- `.env.example` — Environment configuration template.
+- `package.json` — Project dependencies and scripts.
+- `vite.config.ts` — Vite build configuration.
 ## Current Features
 
 - **Virtual trading:** Buy and sell supported stocks using virtual funds, with checks for insufficient cash and insufficient shares.
